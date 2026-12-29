@@ -17,6 +17,12 @@
 
 ## 功能特性
 
+### 多语言界面（简体中文 / English / 日本語 / Русский）
+- **一键切换**：用户端顶栏右侧的地球图标、管理后台登录页右上角与侧边栏底部均可打开语言选择卡，四种语言即时切换（无需刷新），当前语言会高亮显示
+- **按系统语言自动识别**：首次访问读取浏览器 / 操作系统语言（`navigator.languages`），`zh-*` → 简体中文、`ja-*` → 日本語、`ru-*` → Русский、`en-*` 及其他语言 → English
+- **记忆选择**：手动切换后写入 `localStorage.lang`，下次访问沿用；也可通过 URL 参数指定，如 `/?lang=ja`、`/admin.html?lang=ru`
+- **全面覆盖**：按钮、表单、弹窗、提示消息、`alert/confirm/prompt` 对话框、Canvas 绘制的会议海报与导出图片文字、`placeholder/title/aria-label` 等均参与翻译；日文 / 俄文缺少词条时自动回退英文
+
 ### 用户端（`/`）
 - **未登录态**：浏览轮播 / 公告、查看入口介绍；点「预约会议室」自动引导登录
 - **站点品牌自定义**：管理后台「预约规则与组织信息」可修改网站名称（最多 24 字）并上传 Logo（JPG/PNG/GIF/WEBP，≤2MB），用户端顶栏、登录/注册页、浏览器标题及管理端登录页、侧边栏同步生效；可随时恢复默认「会」字 Logo
@@ -83,6 +89,8 @@ npm start
 │   ├── css/admin.css      # 管理后台样式
 │   ├── js/app.js          # 用户端逻辑
 │   ├── js/admin.js        # 管理后台逻辑
+│   ├── js/i18n.js         # 多语言内核（语言检测、DOM 实时翻译、语言选择卡）
+│   ├── js/i18n/           # 语言词典：en.js / ja.js / ru.js（键为中文原文）
 │   ├── img/login-bg.jpg   # 登录页背景（程序生成的抽象渐变图）
 │   └── uploads/           # 会议室封面等上传文件（当前为程序生成的占位图）
 ├── start.sh               # Linux / macOS 启动脚本
@@ -136,6 +144,12 @@ A lightweight, ready-to-run **meeting room booking & management system** built w
 </p>
 
 ### Features
+
+#### Multilingual UI (简体中文 / English / 日本語 / Русский)
+- **One-tap switch**: the globe button in the user app top bar, and the language dropdowns on the admin login page and sidebar, open a language picker — all four languages switch instantly without reloading, with the active one highlighted.
+- **Automatic OS language detection**: on first visit the browser/OS language (`navigator.languages`) is used — `zh-*` → Simplified Chinese, `ja-*` → Japanese, `ru-*` → Russian, `en-*` and any other language → English.
+- **Remembered choice**: a manual pick is stored in `localStorage.lang` for later visits; you can also force a language via URL, e.g. `/?lang=ja` or `/admin.html?lang=ru`.
+- **Full coverage**: buttons, forms, modals, toasts, `alert/confirm/prompt` dialogs, Canvas-drawn conference posters and exported images, plus `placeholder/title/aria-label` attributes. Missing Japanese/Russian entries fall back to English.
 
 #### User app (`/`)
 - **Guest state**: browse the carousel and announcements, view the landing intro; tapping "Book a Room" prompts sign-in.
@@ -203,6 +217,8 @@ npm start
 │   ├── css/admin.css      # Admin console styles
 │   ├── js/app.js          # User app logic
 │   ├── js/admin.js        # Admin console logic
+│   ├── js/i18n.js         # i18n engine (language detection, live DOM translation, language picker)
+│   ├── js/i18n/           # Dictionaries: en.js / ja.js / ru.js (keys are the original Chinese strings)
 │   ├── img/login-bg.jpg   # Login background (procedurally generated abstract gradient)
 │   └── uploads/           # Uploaded files such as room covers (procedurally generated placeholders by default)
 ├── docs/screenshots/      # README preview screenshots
@@ -258,6 +274,12 @@ Node.js + Express で構築した、軽量ですぐに使える**会議室予約
 </p>
 
 ### 機能
+
+#### 多言語対応（简体中文 / English / 日本語 / Русский）
+- **ワンタップ切替**：ユーザーアプリのトップバー右側の地球アイコン、管理画面のログイン画面右上とサイドバー下部から言語選択カードを開けます。4 言語をリロードなしで即時切替でき、現在の言語がハイライト表示されます。
+- **OS 言語の自動判定**：初回アクセス時はブラウザ / OS の言語（`navigator.languages`）を読み取り、`zh-*` → 簡体字中国語、`ja-*` → 日本語、`ru-*` → ロシア語、`en-*` とその他の言語 → English に振り分けます。
+- **選択の記憶**：手動で切り替えると `localStorage.lang` に保存され、次回以降も引き継がれます。URL パラメータでも指定可能です（例：`/?lang=ja`、`/admin.html?lang=ru`）。
+- **幅広いカバー**：ボタン、フォーム、モーダル、トースト、`alert/confirm/prompt` ダイアログ、Canvas で描画する会議ポスターや書き出し画像、`placeholder/title/aria-label` 属性まで翻訳します。日本語 / ロシア語で未登録の文言は英語へフォールバックします。
 
 #### ユーザーアプリ（`/`）
 - **ゲスト状態**：カルーセルやお知らせを閲覧し、紹介画面を確認できます。「会議室を予約」を押すとログインへ案内されます。
@@ -325,6 +347,8 @@ npm start
 │   ├── css/admin.css      # 管理画面のスタイル
 │   ├── js/app.js          # ユーザーアプリのロジック
 │   ├── js/admin.js        # 管理画面のロジック
+│   ├── js/i18n.js         # i18n エンジン（言語判定、DOM のリアルタイム翻訳、言語選択カード）
+│   ├── js/i18n/           # 辞書：en.js / ja.js / ru.js（キーは中国語の原文）
 │   ├── img/login-bg.jpg   # ログイン背景（プログラムで生成した抽象グラデーション）
 │   └── uploads/           # 会議室カバーなどのアップロードファイル（初期値は生成されたプレースホルダー）
 ├── docs/screenshots/      # README 用のプレビュー画像
@@ -380,6 +404,12 @@ npm start
 </p>
 
 ### Возможности
+
+#### Мультиязычный интерфейс (简体中文 / English / 日本語 / Русский)
+- **Переключение в один клик**: значок глобуса в верхней панели приложения и выпадающие списки на странице входа администратора и в боковой панели открывают карточку выбора языка — все четыре языка переключаются мгновенно, без перезагрузки, активный выделяется.
+- **Автоопределение языка ОС**: при первом посещении определяется язык браузера/ОС (`navigator.languages`): `zh-*` → китайский (упрощённый), `ja-*` → японский, `ru-*` → русский, `en-*` и все остальные → English.
+- **Запоминание выбора**: ручной выбор сохраняется в `localStorage.lang` и используется при следующих визитах; язык можно задать и через URL, например `/?lang=ja` или `/admin.html?lang=ru`.
+- **Полный охват**: кнопки, формы, модальные окна, уведомления, диалоги `alert/confirm/prompt`, текст на Canvas (постеры конференций и экспортируемые изображения), а также атрибуты `placeholder/title/aria-label`. Отсутствующие японские/русские строки автоматически заменяются английскими.
 
 #### Пользовательское приложение (`/`)
 - **Гостевой режим**: просмотр карусели и объявлений, ознакомление с приветственным экраном; при нажатии «Забронировать» предлагается войти.
@@ -447,6 +477,8 @@ npm start
 │   ├── css/admin.css      # Стили панели администратора
 │   ├── js/app.js          # Логика пользовательского приложения
 │   ├── js/admin.js        # Логика панели администратора
+│   ├── js/i18n.js         # Ядро i18n (определение языка, перевод DOM в реальном времени, выбор языка)
+│   ├── js/i18n/           # Словари: en.js / ja.js / ru.js (ключи — исходные строки на китайском)
 │   ├── img/login-bg.jpg   # Фон страницы входа (программно сгенерированный абстрактный градиент)
 │   └── uploads/           # Загруженные файлы, например обложки переговорных (по умолчанию сгенерированные заглушки)
 ├── docs/screenshots/      # Скриншоты для README

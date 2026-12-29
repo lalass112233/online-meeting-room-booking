@@ -217,6 +217,7 @@ function renderTopbar() {
     <nav class="desktop-nav">${NAV.map(n => `<button class="${state.view === n.id ? "active" : ""}" onclick="go('${n.id}')">${n.label}</button>`).join("")}</nav>
     <div class="top-actions">
       ${isSub ? `<button class="back-btn" onclick="back()" aria-label="返回">${icon("back")}</button>` : ""}
+      <button type="button" class="i18n-top-btn" data-i18n-picker aria-label="语言" title="语言">${icon("globe")}</button>
       <span class="mini-pill">${h(state.config ? state.config.org.name : "星云科技")}</span>
     </div>`;
 }
@@ -347,10 +348,10 @@ function viewGuestMine() {
           <span class="gm-txt"><b>管理员入口</b><small>进入企业管理后台（仅管理员）</small></span>
           <span class="gm-chev">${icon("chevR")}</span>
         </button>
-        <button type="button" class="gm-row" onclick="toast('当前语言：简体中文')">
+        <button type="button" class="gm-row" data-i18n-picker>
           <span class="gm-ico">${icon("globe")}</span>
           <span class="gm-txt"><b>语言</b></span>
-          <span class="gm-val">简体中文</span>
+          <span class="gm-val" data-i18n-native>${I18N.native()}</span>
           <span class="gm-chev">${icon("chevR")}</span>
         </button>
       </div>
@@ -1003,10 +1004,10 @@ function viewMine() {
           <span class="gm-txt"><b>个人资料</b><small>姓名、手机号、部门</small></span>
           <span class="gm-chev">${icon("chevR")}</span>
         </button>
-        <button type="button" class="gm-row" onclick="toast('当前语言：简体中文')">
+        <button type="button" class="gm-row" data-i18n-picker>
           <span class="gm-ico">${icon("globe")}</span>
           <span class="gm-txt"><b>语言</b></span>
-          <span class="gm-val">简体中文</span>
+          <span class="gm-val" data-i18n-native>${I18N.native()}</span>
           <span class="gm-chev">${icon("chevR")}</span>
         </button>
         ${isAdmin ? `<button type="button" class="gm-row gm-row-admin" onclick="openAdminBackend()">
