@@ -4,6 +4,15 @@
 
 > 仓库内的组织名、姓名、手机号、邀请码、预约记录与图片**全部为虚构演示数据**，可直接用于二次开发或演示部署。
 
+
+## 界面预览
+
+![公开版主页截图（桌面端）](docs/screenshots/home-desktop.png)
+
+<p align="center">
+  <img src="docs/screenshots/home-mobile.png" width="320" alt="公开版主页截图（移动端）">
+</p>
+
 ## 功能特性
 
 ### 用户端（`/`）
