@@ -1,0 +1,92 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>在线会议室预定系统 · 管理后台</title>
+<link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+<div class="login-wrap" id="loginPage">
+  <div class="login-left">
+    <div class="login-brand">
+      <span class="lb-logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      <span class="lb-name">在线会议室预定系统</span>
+    </div>
+    <div class="login-slogan">
+      <h1>让每一间会议室</h1>
+      <h2>高效运转</h2>
+      <p>会议室预定 · 审批 · 统计，一站式管理</p>
+    </div>
+    <div class="login-copy">© 2026 在线会议室预定系统 · 会议室预定管理平台</div>
+  </div>
+  <div class="login-right">
+    <button type="button" class="login-lang" onclick="toast('当前语言：中文')"><span class="ll-label">语言</span><span class="ll-val">中文 <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></span></button>
+    <div class="login-panel">
+      <div class="login-mb-brand"><span class="lb-logo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span><span>在线会议室预定系统</span></div>
+      <h1>欢迎回来</h1>
+      <p class="sub">登录管理后台，开始今天的工作</p>
+      <div class="login-tabs"><button type="button" class="on">手机号密码</button></div>
+      <div class="lf-field">
+        <input type="tel" id="adminPhone" maxlength="11" placeholder="请输入手机号" autocomplete="username">
+        <label for="adminPhone">手机号</label>
+      </div>
+      <div class="lf-field">
+        <div class="lf-pwd"><input type="password" id="adminPwd" placeholder="请输入密码" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()"><button type="button" class="pwd-eye" onclick="togglePwd(this)" aria-label="显示或隐藏密码"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+        <label for="adminPwd">密码</label>
+      </div>
+      <div class="lf-row">
+        <button type="button" class="lf-link" onclick="forgotPwd()">忘记密码？</button>
+        <label class="lf-remember"><input type="checkbox" id="rememberMe" checked><span>记住我</span></label>
+      </div>
+      <button class="submit" id="loginBtn" onclick="login()">登 录</button>
+      <button type="button" class="demo-fill" onclick="fillDemo()">演示账号：13800000001 / admin888（点击填充）</button>
+      <a class="to-user" href="/">我是普通员工，前往用户端个人中心 ›</a>
+    </div>
+  </div>
+</div>
+
+<div class="layout hidden" id="appLayout">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      <span class="brand-name">在线会议室预定系统</span>
+      <button class="side-close" onclick="closeSidebar()" aria-label="收起菜单">✕</button>
+    </div>
+    <nav id="sideNav"></nav>
+    <div class="side-foot"><button class="lang-btn" onclick="toast('当前语言：中文')"><svg class="globe" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></svg><span>语言</span><span style="margin-left:auto">中文 ∨</span></button></div>
+  </aside>
+  <div class="side-mask" id="sideMask" onclick="closeSidebar()"></div>
+  <div class="content-wrap">
+    <header class="topbar">
+      <div class="left">
+        <button class="menu-toggle" onclick="toggleSidebar()" aria-label="打开菜单"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <div class="crumb">
+          <button class="home-ico" onclick="go('home')" title="返回首页" aria-label="返回首页"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></button>
+          <span class="sep">/</span>
+          <span class="crumb-parent" id="crumbParent"></span>
+          <span class="sep crumb-sep2">/</span>
+          <b id="crumbTitle">首页</b>
+        </div>
+      </div>
+      <div class="right">
+        <div class="dd-wrap">
+          <button type="button" class="org-pill" id="orgPill" onclick="toggleOrgMenu(event)" title="点击修改组织名称"><svg class="org-ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M15 9h3a2 2 0 0 1 2 2v10M8 7h3M8 11h3M8 15h3M3 21h18"/></svg><span class="org-label">当前组织：</span><b id="orgName">星云科技</b><span class="caret">∨</span></button>
+          <div class="dd-menu" id="orgMenu"></div>
+        </div>
+        <button class="icon-btn" title="PC 端入口" aria-label="PC 端入口" onclick="window.open('/','_blank')"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="13" rx="2"/><path d="M8 21h8M12 16v5"/></svg></button>
+        <button class="icon-btn" title="待审核预约" aria-label="待审核预约" onclick="go('reservation',{recordTab:'pending',recordScope:'all'})"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="ico-badge" id="bellBadge"></span></button>
+        <div class="dd-wrap">
+          <button type="button" class="user-pill" id="userPill" onclick="toggleUserMenu(event)" title="账号菜单"><span class="ava" id="userAva">曹</span><span id="userNameTop">张明</span><span class="caret">∨</span></button>
+          <div class="dd-menu" id="userMenu"></div>
+        </div>
+      </div>
+    </header>
+    <main class="main" id="page"></main>
+  </div>
+</div>
+<div id="modalRoot"></div>
+<div id="toast" class="toast hidden"></div>
+<script src="/js/admin.js"></script>
+</body>
+</html>
