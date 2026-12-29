@@ -1,5 +1,7 @@
 # 在线会议室预定系统
 
+**简体中文** ｜ [English](#english)
+
 一个轻量、开箱即用的**会议室预定与管理系统**：Node.js + Express 后端，JSON 文件存储，前端是零构建的原生 JS 单页应用（用户端 H5 + 管理后台两套界面）。无需数据库、无需打包工具，`npm start` 即可运行。
 
 > 仓库内的组织名、姓名、手机号、邀请码、预约记录与图片**全部为虚构演示数据**，可直接用于二次开发或演示部署。
@@ -112,5 +114,127 @@ npm start
 - 数据存储为单文件 JSON，适合中小团队或演示场景；高并发生产环境建议替换为数据库存储。
 
 ## License
+
+[MIT](./LICENSE)
+
+---
+
+## English
+
+**Online Meeting Room Booking System**
+
+A lightweight, ready-to-run **meeting room booking & management system** built with Node.js + Express, JSON-file storage, and zero-build vanilla JavaScript single-page front-ends (a user H5 app and an admin console). No database or bundler required — just run `npm start`.
+
+> All organization names, people, phone numbers, invite codes, bookings and images in this repository are **fictional demo data**, ready for secondary development or showcase deployments.
+
+### Screenshots
+
+![Home page of the public edition (desktop)](docs/screenshots/home-desktop.png)
+
+<p align="center">
+  <img src="docs/screenshots/home-mobile.png" width="320" alt="Home page of the public edition (mobile)">
+</p>
+
+### Features
+
+#### User app (`/`)
+- **Guest state**: browse the carousel and announcements, view the landing intro; tapping "Book a Room" prompts sign-in.
+- **Custom branding**: admins can change the site name (up to 24 characters) and upload a logo (JPG/PNG/GIF/WEBP, ≤ 2 MB) under *Booking Rules & Organization*. The brand applies to the top bar, sign-in/sign-up pages, browser title, admin login and sidebar; the default "会" text logo can be restored anytime.
+- **Guest booking (toggleable)**: an *Open Guest Booking* switch lets unauthenticated visitors browse all room bookings and book directly. Name and an 11-digit phone number are required (`guest: true`; phone numbers are masked for guests). Off by default.
+- **Sign up / join organization**: self-register with an employee invite code + name + phone number; signs in automatically and redirects back.
+- **Sign in**: phone number + organization-wide password, with one-click demo account autofill.
+- **Home dashboard**: carousel, notice bar, stat cards (today's bookings / rooms / employees / total booked hours), today's meetings and a room grid.
+- **Room list**: 7-day date strip, search, cover cards, free/in-use status pills, and an 08:00–18:00 hourly bar (click an hour to prefill a time range).
+- **Room detail**: equipment list, slot picker (click or drag), 7-day booking list and a room QR code.
+- **Schedule overview**: by room, day timeline, single-room weekly grid or multi-room matrix; export to image / Excel; switch weeks.
+- **Email notifications (SMTP)**: configure host, port, encryption, account, authorization code and sender under *Organization → Email Reminders*; send a test email and review recent deliveries. Once configured, the system automatically sends booking confirmations, pending-approval notices, approval results, cancellation notices and pre-meeting reminders (default 15 minutes ahead, configurable). Employees bind their personal email under *Me → Email Reminder*.
+- **Booking flow**: select contiguous slots on the room detail page → dedicated booking page (room card, date/time/duration strip, title/notes/attendee count; guests additionally fill in name and phone; a batch-booking switch supports daily/weekly recurrence) → *Book Now* opens the booking detail page with an email-reminder banner, status tag and complete booking info (with *Modify Booking* on the room row), a copyable desktop link, and bottom actions *Copy Booking Info* / *Share Meeting* (copy text, generate and save a meeting poster as PNG, forward link / system share). Deep links via `/?booking=<id>` are supported.
+- **Me**: profile card, invite code, bookings/items shortcuts, my bookings, my services, settings and sign out; admins also see the Admin Console entry.
+- **My bookings**: All / Pending Approval / Upcoming / Ongoing / Ended / Cancelled — own bookings only.
+- **Others**: item checkout, feedback, email reminders, invite employees, membership benefits and profile editing.
+
+#### Admin console (`/admin.html`)
+- **Login**: split-screen sign-in (phone + password, remember me, demo account autofill).
+- **Dashboard**: key metrics, 7-day trend, organization overview, today's schedule, to-dos and approvals.
+- **Schedule overview**: single/multi-room weekly grids, day timeline with a current-time indicator, per-room view; image / Excel export; lock recurring daily time slots.
+- **Rooms**: list (hover for details), reorder, create/edit and cover upload. Room detail offers a 7-day × 30-minute timeline — **drag across contiguous slots to create a booking directly** — plus a booking list (filter / paginate / export / forward text / share poster, the same meeting poster as the user app, downloadable as PNG / print).
+- **Bookings**: all bookings, pending approval, batch approve/reject (with rejection reason), cancel and create booking.
+- **Items**: asset register fields (type / code / brand / serial number / low-stock alert / status).
+- **Organization**: directory, departments, employee export and invite poster.
+- **Settings**: organization info, booking rules (days ahead, time range, slot granularity, pre-lock minutes), approval modes (`none` / `one` / `two` levels), membership, carousel (up to 5 images, drag to reorder, preview), email reminders and post-meeting feedback handling.
+- **Top bar**: organization dropdown (rename, etc.) and account dropdown (profile / edit profile / change password / PC view / sign out).
+
+### Quick start
+
+Requirement: **Node.js ≥ 18**
+
+```bash
+git clone https://github.com/lalass112233/online-meeting-room-booking.git
+cd online-meeting-room-booking
+npm install
+npm start
+```
+
+- User app: <http://localhost:3456/>
+- Admin console: <http://localhost:3456/admin.html>
+- Default port is `3456`; override it with the `PORT` environment variable: `PORT=3000 npm start`
+
+#### Demo accounts
+
+| Role | Name | Phone | Password |
+|---|---|---|---|
+| Admin | Zhang Ming (张明) | `13800000001` | `admin888` |
+| Member | Li Hua (李华) | `13800000002` | `admin888` |
+| Member | Wang Min (王敏) | `13800000003` | `admin888` |
+
+- Employee invite code: `demo88` (editable in Admin → Settings).
+- Please change the default password `admin888` after first sign-in. Member passwords are the organization-wide password and change together with the admin password.
+
+### Project structure
+
+```
+.
+├── server.js              # All backend logic (auth, bookings, approvals, export, upload, QR codes, SMTP mail, etc.)
+├── data/db.json           # Data file: settings / rooms / users / bookings / items / carousel / departments / feedback
+├── public/
+│   ├── index.html         # User app entry
+│   ├── admin.html         # Admin console entry
+│   ├── css/app.css        # User app styles (mobile-first with desktop adaptation)
+│   ├── css/admin.css      # Admin console styles
+│   ├── js/app.js          # User app logic
+│   ├── js/admin.js        # Admin console logic
+│   ├── img/login-bg.jpg   # Login background (procedurally generated abstract gradient)
+│   └── uploads/           # Uploaded files such as room covers (procedurally generated placeholders by default)
+├── docs/screenshots/      # README preview screenshots
+├── start.sh               # Startup script for Linux / macOS
+├── start.bat              # Startup script for Windows
+└── LICENSE
+```
+
+### Main API endpoints
+
+All endpoints accept and return JSON (uploads use `multipart/form-data`). Members are identified by the `x-user-id` request header; admins are authenticated with `x-admin-token`.
+
+- **Auth**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `POST /api/user/login`
+- **Config**: `GET /api/config`, `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/schedule`
+- **Users**: `GET/POST /api/users`, `POST /api/users/join` (invite-code registration), `PUT /api/users/me`, `PUT/DELETE /api/users/:id`, `GET/POST/DELETE /api/departments`
+- **Rooms**: `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`, `POST /api/rooms/:id/cover`, `GET/POST /api/locks`, `DELETE /api/locks/:id`
+- **Bookings**: `GET/POST /api/bookings`, `PUT/DELETE /api/bookings/:id`, `POST /api/bookings/:id/approve`, `POST /api/bookings/approve-batch`, `POST /api/bookings/cancel-batch`, `GET /api/bookings/export`, `GET /api/bookings/:id/qrcode`
+- **Email & branding**: `GET/PUT /api/settings/smtp`, `POST /api/settings/smtp/test`, `POST /api/settings/logo`, `DELETE /api/settings/logo`
+- **Others**: `GET/POST /api/items`, `GET/POST /api/carousel`, `POST /api/carousel/reorder`, `POST /api/upload`, `GET/POST /api/feedbacks`
+
+### Deployment notes
+
+- Change the port: `PORT=8080 npm start`
+- Run in the background: `pm2 start server.js --name meeting-room` or configure systemd.
+- Behind Nginx, set `client_max_body_size 50m;` (for cover and feedback photo uploads).
+- All data lives in `data/db.json` and `public/uploads/` — back them up regularly to migrate.
+
+### Notes
+
+- This is an independent demo / learning project. Its UI style is inspired by similar meeting-room booking products, but no third-party source code or assets are used; the login background and room covers are procedurally generated illustrations.
+- Storage is a single JSON file, which suits small teams and demos; for high-concurrency production use, replace it with a database.
+
+### License
 
 [MIT](./LICENSE)
