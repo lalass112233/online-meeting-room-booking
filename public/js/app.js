@@ -1378,7 +1378,7 @@ function viewBooking() {
         <div class="bk-row"><label>手机号 <i>*</i></label><input name="phone" type="tel" maxlength="11" inputmode="numeric" required placeholder="请输入 11 位手机号"></div>` : ""}
         <div class="bk-row"><label>会议主题 <i>*</i></label><input name="title" required maxlength="60" placeholder="请输入会议主题" value="${h(eb ? eb.title : (draft.title || ""))}"></div>
         <div class="bk-row"><label>备注</label><input name="note" maxlength="200" placeholder="请输入备注(选填)" value="${h(eb ? eb.note : (draft.note || ""))}"></div>
-        <div class="bk-row"><label>参会人数</label><span class="bk-in"><input name="attendees" type="number" min="1" max="${room.capacity}" inputmode="numeric" placeholder="请输入参会人数(选填)" value="${eb && eb.attendees ? eb.attendees : (draft.attendees || "")}"><em>人</em></span></div>
+        <div class="bk-row"><label>参会人数</label><span class="bk-in"><input name="attendees" type="number" min="1" max="${room.capacity}" inputmode="numeric" placeholder="请输入参会人数(选填)" value="${eb ? (eb.attendees || "") : (draft.attendees || "")}"><em>人</em></span></div>
         ${guest ? `<div class="bk-guest-tip">您当前未登录，访客预约请填写真实姓名和手机号，提交后即预定成功；如需取消或修改请联系管理员。</div>` : ""}
       </div>
       ${eb ? "" : `<div class="bk-card bk-batch">
