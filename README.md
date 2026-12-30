@@ -122,7 +122,7 @@ $env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@20
 ```
 环境变量只在数据库中还没有有效密码哈希时生效（首次启动或重置数据库后）。
 
-> 从空库启动时，默认管理员账号的手机号仍为演示号 `13800000001`；登录后请改为真实信息。
+> **修改默认管理员手机号**：从空库启动时，默认管理员账号 `u1` 的手机号仍为演示号 `13800000001`。登录管理后台后进入「个人中心 → 修改个人信息」，把「联系方式」改为自己的 11 位手机号并提交即可（姓名、邮箱、部门也可同时修改）。修改立即生效：当前登录不中断，下次登录需使用新手机号，原 `13800000001` 不能再登录；手机号不能与其他成员重复。修改手机号不会重置密码，密码请在「设置登录密码」中修改。
 
 ### 5. 首次登录后的 5 件必做事项
 1. 打开 <http://localhost:3456/admin.html>，用手机号 `13800000001` 登录：空库模式填写 `data/initial-admin-password.txt` 里的密码，演示模式填 `Demo@123456`
@@ -310,7 +310,7 @@ $env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@20
 ```
 These variables only take effect while the database has no valid password hash yet (first start or after resetting the database).
 
-> With an empty database the default admin account keeps the demo phone number `13800000001`; change it to real information after signing in.
+> **Changing the default admin phone number**: With an empty database the default admin account `u1` keeps the demo phone number `13800000001`. After signing in to the admin console, open *Profile → Edit profile* (个人中心 → 修改个人信息), replace *Contact phone* (联系方式) with your own 11-digit mobile number and submit (name, email and department can be edited there too). The change takes effect immediately: the current session stays signed in, future logins must use the new number, and the old `13800000001` no longer works; the number must not duplicate another member's. Changing the phone number does not reset passwords — change passwords under *Login passwords* (设置登录密码).
 
 #### 5. First-login checklist
 1. Open <http://localhost:3456/admin.html> and sign in with `13800000001`: use the password from `data/initial-admin-password.txt` on an empty database, or `Demo@123456` in demo mode.
@@ -500,7 +500,7 @@ $env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@20
 ```
 これらの環境変数は、データベースに有効なパスワードハッシュがまだない場合（初回起動時またはデータベース初期化後）にのみ有効です。
 
-> 空のデータベースから開始した場合、既定の管理者アカウントの携帯番号はデモ用の `13800000001` のままです。ログイン後に実際の情報へ変更してください。
+> **既定の管理者携帯番号を変更する**：空のデータベースから開始した場合、既定の管理者アカウント `u1` の携帯番号はデモ用の `13800000001` のままです。管理画面にログイン後、「マイページ → プロフィール編集」（个人中心 → 修改个人信息）を開き、「連絡先」（联系方式）をご自身の 11 桁の携帯番号に変更して保存します（氏名・メール・部署も同時に変更できます）。変更はすぐに反映され、現在のログインは継続されますが、次回からのログインは新しい番号が必要になり、元の `13800000001` は使用できなくなります。番号は他のメンバーと重複できません。携帯番号を変更してもパスワードはリセットされません。パスワードは「ログインパスワード設定」（设置登录密码）で変更してください。
 
 #### 5. 初回ログイン後のチェックリスト
 1. <http://localhost:3456/admin.html> を開き、`13800000001` でログインします（空のデータベースでは `data/initial-admin-password.txt` のパスワード、デモモードでは `Demo@123456`）
@@ -690,7 +690,7 @@ $env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@20
 ```
 Переменные действуют только тогда, когда в базе ещё нет действительного хеша пароля, то есть при первом запуске или после сброса базы.
 
-> При старте с пустой базы за администратором по умолчанию сохраняется демо-номер `13800000001`; после входа замените его на реальные данные.
+> **Смена номера телефона администратора по умолчанию**: при старте с пустой базы за администратором `u1` сохраняется демо-номер `13800000001`. После входа в панель управления откройте «Личный кабинет → Редактировать профиль» (个人中心 → 修改个人信息), замените «Контактный телефон» (联系方式) на свой 11-значный номер и сохраните (имя, email и отдел можно изменить там же). Изменение действует сразу: текущий вход сохраняется, для следующих входов нужен новый номер, а старый `13800000001` перестаёт работать; номер не должен совпадать с номером другого сотрудника. Смена номера не сбрасывает пароли — пароли меняются в разделе «Пароль для входа» (设置登录密码).
 
 #### 5. Что сделать после первого входа
 1. Откройте <http://localhost:3456/admin.html> и войдите как `13800000001`: на пустой базе — с паролем из `data/initial-admin-password.txt`, в демо-режиме — с `Demo@123456`.
