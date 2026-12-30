@@ -76,6 +76,66 @@ npm start
 - 员工邀请码：`demo88`（可在后台「企业设置」中修改）
 - 演示数据固定使用演示密码 `Demo@123456`。生产部署请删除演示数据，由服务首次启动时生成随机初始密码（写入 `data/initial-admin-password.txt` 与 `data/initial-member-password.txt`），或用环境变量 `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD` 预设；密码以 scrypt 加盐哈希存储，成员密码与管理员密码相互独立，可在后台分别修改。
 
+> 第一次部署？请直接看下方 [初次部署使用引导](#初次部署使用引导)，包含初始密码、首次登录配置与备份恢复。
+
+## 初次部署使用引导
+
+第一次把项目跑起来，按下面步骤操作即可（约 3 分钟）。
+
+### 1. 准备环境
+- 安装 **Node.js ≥ 18**（自带 `npm`），执行 `node -v` 确认版本
+- 获取代码：`git clone https://github.com/lalass112233/online-meeting-room-booking.git`；或在 GitHub 页面点击 **Code → Download ZIP** 解压后进入目录
+- 安装依赖（仅首次需要）：`npm install`
+
+### 2. 首次启动
+```bash
+npm start          # Windows 也可双击 start.bat；Linux / macOS 可运行 ./start.sh
+```
+- 默认地址：用户端 <http://localhost:3456/>，管理后台 <http://localhost:3456/admin.html>
+- 更换端口：`PORT=3000 npm start`（Windows PowerShell：`$env:PORT=3000; npm start`）
+- 无需手工建库：`data/db.json` 会在首次启动时自动创建 / 迁移；生成初始密码时，控制台会打印密码文件路径
+- `start.bat` / `start.sh` 欢迎信息里的「演示账号」只对应仓库自带演示数据；空库首次启动请以 `data/initial-*.txt` 中的密码为准
+
+### 3. 体验 / 演示模式（保留仓库自带数据）
+仓库自带含演示数据的 `data/db.json`，启动后直接用上方「演示账号」登录即可（密码 `Demo@123456`，邀请码 `demo88`）。适合先体验功能；**正式对外使用前请按第 4 步改掉公开密码**。
+
+### 4. 正式部署：不要继续使用公开的演示密码
+`Demo@123456` 是公开密码，正式部署必须更换。以下三种方式任选其一：
+
+**方式 A：保留演示数据，登录后立即改密**
+用 `13800000001` / `Demo@123456` 登录管理后台，进入「设置登录密码」，分别修改**管理员密码**与**员工统一登录密码**。改完后 `Demo@123456` 立即失效；演示用的会议室、账号与预约会保留，可后续再编辑或删除。
+
+**方式 B：从空库启动，自动生成随机初始密码（推荐正式部署）**
+1. 备份并删除 `data/db.json`（同时删除已有的 `data/initial-*.txt`）
+2. 执行 `npm start`，服务会创建全新数据库并生成两个随机初始密码：
+   - `data/initial-admin-password.txt`：管理员登录密码
+   - `data/initial-member-password.txt`：员工统一登录密码
+3. 启动日志会显示密码文件路径；这两个文件只生成一次，**对应密码修改成功后会自动删除**
+
+**方式 C：用环境变量预设初始密码（仅空库首次启动生效）**
+删除 `data/db.json`（或全新部署）后，在首次启动前设置环境变量。密码至少 8 位且同时包含字母和数字，否则会被忽略并改用随机密码：
+```bash
+# Linux / macOS
+INITIAL_ADMIN_PASSWORD='Admin@2026' INITIAL_MEMBER_PASSWORD='Staff@2026' npm start
+# Windows PowerShell
+$env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@2026'; npm start
+```
+环境变量只在数据库中还没有有效密码哈希时生效（首次启动或重置数据库后）。
+
+> 从空库启动时，默认管理员账号的手机号仍为演示号 `13800000001`；登录后请改为真实信息。
+
+### 5. 首次登录后的 5 件必做事项
+1. 打开 <http://localhost:3456/admin.html>，用手机号 `13800000001` 登录：空库模式填写 `data/initial-admin-password.txt` 里的密码，演示模式填 `Demo@123456`
+2. 进入「设置登录密码」，修改**管理员密码**，再修改**员工统一登录密码**（修改成功后对应的 `data/initial-*.txt` 会自动删除）
+3. 在「企业设置 → 组织信息」修改组织名称、网站名称与邀请码（替换默认的 `demo88`），按需配置预约规则、审批模式与 SMTP 邮件提醒
+4. 在「组织管理 → 通讯录」将默认演示账号改为真实员工或删除多余演示账号；新员工用新邀请码在用户端「注册 / 加入企业」自行注册
+5. 在「会议室管理」新增或调整会议室与封面（空库启动时会议室列表为空）
+
+### 6. 日常运行、备份与找回密码
+- 数据只有两处：`data/db.json`（全部业务数据与密码哈希）和 `public/uploads/`（上传图片）；定期备份这两处即可迁移或恢复
+- 停止服务：终端按 `Ctrl + C`；长期运行可用 `pm2 start server.js --name meeting-room` 或 systemd
+- 忘记密码 / 初始密码文件丢失：先备份 `data/db.json`，删除其中 `settings.adminPassword`、`settings.memberPassword` 两个字段后重启服务，会重新生成随机初始密码并写入 `data/initial-*.txt`（若怀疑令牌泄露，同时清空 `adminTokens` 与 `sessions`）；也可以直接用备份恢复
+
 ## 目录结构
 
 ```
@@ -100,9 +160,9 @@ npm start
 
 ## 主要接口
 
-所有接口均为 JSON（上传为 `multipart/form-data`）。会员端通过请求头 `x-user-id` 标识身份，管理端通过 `x-admin-token` 鉴权。
+所有接口均为 JSON（上传为 `multipart/form-data`）。会员端通过服务端签发的会话令牌标识身份（请求头 `x-session-token`，或 `Authorization: Bearer <token>`），管理端通过 `x-admin-token` 鉴权。
 
-- **鉴权**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`GET /api/admin/me`、`POST /api/user/login`
+- **鉴权**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`GET /api/admin/me`、`POST /api/user/login`、`POST /api/auth/logout`
 - **配置**：`GET /api/config`、`GET/PUT /api/settings`、`GET /api/stats`、`GET /api/schedule`
 - **成员**：`GET/POST /api/users`、`POST /api/users/join`（邀请码注册）、`PUT /api/users/me`、`PUT/DELETE /api/users/:id`、`GET/POST/DELETE /api/departments`
 - **会议室**：`GET/POST /api/rooms`、`PUT/DELETE /api/rooms/:id`、`POST /api/rooms/:id/cover`、`GET/POST /api/locks`、`DELETE /api/locks/:id`
@@ -204,6 +264,66 @@ npm start
 - Employee invite code: `demo88` (editable in Admin → Settings).
 - Demo data uses the fixed demo password `Demo@123456`. For production, remove the demo data and let the server generate random initial passwords (written to `data/initial-admin-password.txt` and `data/initial-member-password.txt`), or preset them with `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD`. Passwords are stored as salted scrypt hashes; the member password is independent of the admin password and both can be changed in the admin console.
 
+> First deployment? Jump to the [First-time deployment guide](#first-time-deployment-guide) below for initial passwords, first-login setup and backup/recovery.
+
+### First-time deployment guide
+
+Follow these steps to get the project running for the first time (about 3 minutes).
+
+#### 1. Prerequisites
+- Install **Node.js ≥ 18** (includes `npm`) and check it with `node -v`.
+- Get the code: `git clone https://github.com/lalass112233/online-meeting-room-booking.git`, or click **Code → Download ZIP** on GitHub and extract it.
+- Install dependencies (first time only): `npm install`.
+
+#### 2. First start
+```bash
+npm start          # or double-click start.bat on Windows, or run ./start.sh on Linux / macOS
+```
+- Default URLs: user app <http://localhost:3456/>, admin console <http://localhost:3456/admin.html>
+- Change the port: `PORT=3000 npm start` (Windows PowerShell: `$env:PORT=3000; npm start`)
+- No manual database setup: `data/db.json` is created / migrated automatically on first start; when initial passwords are generated, the console prints the password file paths.
+- The demo account shown in the `start.bat` / `start.sh` banner belongs to the bundled demo data only; on a fresh empty database use the passwords from `data/initial-*.txt`.
+
+#### 3. Trial / demo mode (keep the bundled data)
+The repository ships with `data/db.json` containing demo data. Start the server and sign in with the demo accounts above (password `Demo@123456`, invite code `demo88`). This is the fastest way to explore the features. **Before exposing the service to real users, change the public passwords as described in step 4.**
+
+#### 4. Production: stop using the public demo password
+`Demo@123456` is public, so a production deployment must not keep it. Choose one of the following:
+
+**Option A — keep the demo data, change both passwords right after signing in**
+Sign in at `/admin.html` with `13800000001` / `Demo@123456`, open *Login passwords* (设置登录密码) and change the **admin password** and the **organization-wide member password**. Once changed, `Demo@123456` no longer works. The demo rooms, users and bookings remain — edit or remove them later.
+
+**Option B — start from an empty database (recommended for production)**
+1. Back up and delete `data/db.json` (also delete any existing `data/initial-*.txt`).
+2. Run `npm start`. The server creates a fresh database and generates two random initial passwords:
+   - `data/initial-admin-password.txt` — admin login password
+   - `data/initial-member-password.txt` — organization-wide member password
+3. The startup log shows the file paths; the files are generated only once and **deleted automatically after the matching password is changed**.
+
+**Option C — preset initial passwords with environment variables (empty database only)**
+After deleting `data/db.json` (or on a fresh deployment), set these variables before the first start. Each password must be at least 8 characters and contain both letters and digits; otherwise it is ignored and a random password is generated instead:
+```bash
+# Linux / macOS
+INITIAL_ADMIN_PASSWORD='Admin@2026' INITIAL_MEMBER_PASSWORD='Staff@2026' npm start
+# Windows PowerShell
+$env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@2026'; npm start
+```
+These variables only take effect while the database has no valid password hash yet (first start or after resetting the database).
+
+> With an empty database the default admin account keeps the demo phone number `13800000001`; change it to real information after signing in.
+
+#### 5. First-login checklist
+1. Open <http://localhost:3456/admin.html> and sign in with `13800000001`: use the password from `data/initial-admin-password.txt` on an empty database, or `Demo@123456` in demo mode.
+2. Open *Login passwords* (设置登录密码), change the **admin password**, then the **organization-wide member password** (the matching `data/initial-*.txt` files are deleted automatically after a successful change).
+3. In *Settings → Organization* change the organization name, site name and invite code (replace the default `demo88`); configure booking rules, approval mode and SMTP email reminders as needed.
+4. In *Organization → Directory* replace the default demo users with real staff or delete the extra demo accounts; new staff can self-register on the user app with the new invite code.
+5. In *Rooms* create or adjust meeting rooms and covers (an empty database starts with no rooms).
+
+#### 6. Daily operation, backup and recovery
+- All state lives in two places: `data/db.json` (business data and password hashes) and `public/uploads/` (uploaded images). Back up these two paths to migrate or restore.
+- Stop the server with `Ctrl + C`; for long-running deployments use `pm2 start server.js --name meeting-room` or systemd.
+- Forgot the password / lost the initial password file: back up `data/db.json`, delete the `settings.adminPassword` and `settings.memberPassword` fields from it and restart the server — new random initial passwords are generated and written to `data/initial-*.txt` (if you suspect token leakage, also clear `adminTokens` and `sessions`). Alternatively restore from a backup.
+
 ### Project structure
 
 ```
@@ -229,9 +349,9 @@ npm start
 
 ### Main API endpoints
 
-All endpoints accept and return JSON (uploads use `multipart/form-data`). Members are identified by the `x-user-id` request header; admins are authenticated with `x-admin-token`.
+All endpoints accept and return JSON (uploads use `multipart/form-data`). Members are authenticated with server-issued session tokens (request header `x-session-token`, or `Authorization: Bearer <token>`); admins are authenticated with `x-admin-token`.
 
-- **Auth**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `GET /api/admin/me`, `POST /api/user/login`
+- **Auth**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `GET /api/admin/me`, `POST /api/user/login`, `POST /api/auth/logout`
 - **Config**: `GET /api/config`, `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/schedule`
 - **Users**: `GET/POST /api/users`, `POST /api/users/join` (invite-code registration), `PUT /api/users/me`, `PUT/DELETE /api/users/:id`, `GET/POST/DELETE /api/departments`
 - **Rooms**: `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`, `POST /api/rooms/:id/cover`, `GET/POST /api/locks`, `DELETE /api/locks/:id`
@@ -334,6 +454,66 @@ npm start
 - 社員招待コード：`demo88`（管理画面の「設定」で変更可能）
 - デモデータのパスワードは `Demo@123456` です。本番運用ではデモデータを削除し、初回起動時に自動生成されるランダムな初期パスワード（`data/initial-admin-password.txt` と `data/initial-member-password.txt`）を確認するか、環境変数 `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD` で指定してください。パスワードは scrypt のソルト付きハッシュで保存され、メンバー共通パスワードと管理者パスワードは独立して管理画面で変更できます。
 
+> 初めてデプロイする場合は、下の [初回デプロイガイド](#初回デプロイガイド) をご覧ください（初期パスワード、初回ログイン設定、バックアップと復旧）。
+
+### 初回デプロイガイド
+
+初めて起動する場合は、次の手順で進めてください（約 3 分）。
+
+#### 1. 環境の準備
+- **Node.js ≥ 18**（`npm` 同梱）をインストールし、`node -v` で確認します
+- コードを取得します：`git clone https://github.com/lalass112233/online-meeting-room-booking.git`、または GitHub の **Code → Download ZIP** からダウンロードして解凍します
+- 依存関係をインストールします（初回のみ）：`npm install`
+
+#### 2. 初回起動
+```bash
+npm start          # Windows は start.bat をダブルクリック、Linux / macOS は ./start.sh でも起動できます
+```
+- 既定の URL：ユーザーアプリ <http://localhost:3456/>、管理画面 <http://localhost:3456/admin.html>
+- ポート変更：`PORT=3000 npm start`（Windows PowerShell：`$env:PORT=3000; npm start`）
+- データベースの手動作成は不要です。`data/db.json` は初回起動時に自動作成 / 移行され、初期パスワードを生成した場合はコンソールにファイルのパスが表示されます
+- `start.bat` / `start.sh` のバナーに表示されるデモアカウントは同梱のデモデータ用です。空のデータベースで初回起動した場合は `data/initial-*.txt` のパスワードを使用してください
+
+#### 3. 体験 / デモモード（同梱データをそのまま使用）
+リポジトリにはデモデータ入りの `data/db.json` が同梱されています。起動後、上記のデモアカウント（パスワード `Demo@123456`、招待コード `demo88`）でログインできます。まず機能を試す場合はこのまま利用してください。**実際の運用に公開する前に、必ず手順 4 でパスワードを変更してください。**
+
+#### 4. 本番運用：公開されているデモパスワードをやめる
+`Demo@123456` は公開されているため、本番環境では使い続けないでください。次のいずれかを選びます。
+
+**方法 A：デモデータを残したまま、ログイン後すぐに両方のパスワードを変更する**
+管理画面 `/admin.html` に `13800000001` / `Demo@123456` でログインし、「ログインパスワード設定」（设置登录密码）で**管理者パスワード**と**社員共通パスワード**を変更します。変更後は `Demo@123456` は使えなくなります。デモの会議室・ユーザー・予約は残るため、必要に応じて後から編集・削除してください。
+
+**方法 B：空のデータベースから開始する（本番運用におすすめ）**
+1. `data/db.json` をバックアップして削除します（既存の `data/initial-*.txt` も削除します）
+2. `npm start` を実行します。サーバーは新しいデータベースを作成し、ランダムな初期パスワードを 2 つ生成します：
+   - `data/initial-admin-password.txt`：管理者ログインパスワード
+   - `data/initial-member-password.txt`：社員共通ログインパスワード
+3. 起動ログにファイルのパスが表示されます。ファイルは一度だけ生成され、**対応するパスワードの変更に成功すると自動的に削除されます**
+
+**方法 C：環境変数で初期パスワードを指定する（空のデータベースの初回起動のみ有効）**
+`data/db.json` を削除した後（または新規デプロイ時）、初回起動前に環境変数を設定します。パスワードは 8 文字以上で英字と数字を両方含める必要があります（条件を満たさない場合は無視され、ランダムなパスワードが生成されます）：
+```bash
+# Linux / macOS
+INITIAL_ADMIN_PASSWORD='Admin@2026' INITIAL_MEMBER_PASSWORD='Staff@2026' npm start
+# Windows PowerShell
+$env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@2026'; npm start
+```
+これらの環境変数は、データベースに有効なパスワードハッシュがまだない場合（初回起動時またはデータベース初期化後）にのみ有効です。
+
+> 空のデータベースから開始した場合、既定の管理者アカウントの携帯番号はデモ用の `13800000001` のままです。ログイン後に実際の情報へ変更してください。
+
+#### 5. 初回ログイン後のチェックリスト
+1. <http://localhost:3456/admin.html> を開き、`13800000001` でログインします（空のデータベースでは `data/initial-admin-password.txt` のパスワード、デモモードでは `Demo@123456`）
+2. 「ログインパスワード設定」（设置登录密码）で**管理者パスワード**を変更し、続けて**社員共通パスワード**を変更します（変更に成功すると、対応する `data/initial-*.txt` は自動的に削除されます）
+3. 「設定 → 組織情報」で組織名・サイト名・招待コードを変更します（既定の `demo88` を置き換えます）。必要に応じて予約ルール・承認モード・SMTP メール通知を設定します
+4. 「組織管理 → 連絡先」で既定のデモユーザーを実在の社員に変更するか、不要なデモアカウントを削除します。新しい社員は新しい招待コードでユーザーアプリから自己登録できます
+5. 「会議室管理」で会議室とカバー画像を追加・調整します（空のデータベースでは会議室は 0 件です）
+
+#### 6. 日々の運用・バックアップ・復旧
+- データは `data/db.json`（業務データとパスワードハッシュ）と `public/uploads/`（アップロード画像）の 2 か所だけです。この 2 つを定期バックアップすれば移行・復元できます
+- 停止は `Ctrl + C`。常時稼働には `pm2 start server.js --name meeting-room` または systemd を使用します
+- パスワードを忘れた / 初期パスワードファイルを紛失した場合：`data/db.json` をバックアップしたうえで `settings.adminPassword` と `settings.memberPassword` の 2 つのフィールドを削除して再起動すると、新しいランダムな初期パスワードが生成され `data/initial-*.txt` に書き出されます（トークン漏洩が疑われる場合は `adminTokens` と `sessions` もクリアしてください）。バックアップから復元する方法でも構いません
+
 ### ディレクトリ構成
 
 ```
@@ -359,9 +539,9 @@ npm start
 
 ### 主な API エンドポイント
 
-すべてのエンドポイントは JSON を受け取り返します（アップロードは `multipart/form-data`）。メンバーは `x-user-id` ヘッダーで識別され、管理者は `x-admin-token` で認証されます。
+すべてのエンドポイントは JSON を受け取り返します（アップロードは `multipart/form-data`）。メンバーはサーバー発行のセッショントークン（ヘッダー `x-session-token` または `Authorization: Bearer <token>`）で認証され、管理者は `x-admin-token` で認証されます。
 
-- **認証**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`GET /api/admin/me`、`POST /api/user/login`
+- **認証**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`GET /api/admin/me`、`POST /api/user/login`、`POST /api/auth/logout`
 - **設定**：`GET /api/config`、`GET/PUT /api/settings`、`GET /api/stats`、`GET /api/schedule`
 - **ユーザー**：`GET/POST /api/users`、`POST /api/users/join`（招待コード登録）、`PUT /api/users/me`、`PUT/DELETE /api/users/:id`、`GET/POST/DELETE /api/departments`
 - **会議室**：`GET/POST /api/rooms`、`PUT/DELETE /api/rooms/:id`、`POST /api/rooms/:id/cover`、`GET/POST /api/locks`、`DELETE /api/locks/:id`
@@ -464,6 +644,66 @@ npm start
 - Код приглашения сотрудника: `demo88` (можно изменить в «Настройках» панели администратора).
 - В демо-данных используется фиксированный пароль `Demo@123456`. Для рабочей эксплуатации удалите демо-данные и используйте случайные начальные пароли, создаваемые при первом запуске (`data/initial-admin-password.txt` и `data/initial-member-password.txt`), либо задайте их переменными окружения `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD`. Пароли хранятся как хеши scrypt с солью; общий пароль сотрудников не зависит от пароля администратора, оба можно изменить в панели управления.
 
+> Впервые развёртываете проект? Смотрите [Руководство по первому развёртыванию](#руководство-по-первому-развёртыванию) ниже: начальные пароли, настройка после первого входа, резервное копирование и восстановление.
+
+### Руководство по первому развёртыванию
+
+Чтобы впервые запустить проект, выполните шаги ниже (около 3 минут).
+
+#### 1. Подготовка окружения
+- Установите **Node.js ≥ 18** (вместе с `npm`) и проверьте: `node -v`
+- Получите код: `git clone https://github.com/lalass112233/online-meeting-room-booking.git` или нажмите **Code → Download ZIP** на GitHub и распакуйте архив
+- Установите зависимости (только в первый раз): `npm install`
+
+#### 2. Первый запуск
+```bash
+npm start          # или двойной клик по start.bat в Windows, либо ./start.sh в Linux / macOS
+```
+- Адреса по умолчанию: пользовательское приложение <http://localhost:3456/>, панель администратора <http://localhost:3456/admin.html>
+- Смена порта: `PORT=3000 npm start` (Windows PowerShell: `$env:PORT=3000; npm start`)
+- Создавать базу вручную не нужно: `data/db.json` автоматически создаётся / мигрируется при первом запуске; при генерации начальных паролей в консоли выводятся пути к файлам
+- Демо-аккаунт в баннере `start.bat` / `start.sh` относится только к встроенным демо-данным; при запуске на пустой базе используйте пароли из `data/initial-*.txt`
+
+#### 3. Режим ознакомления / демо (использовать встроенные данные)
+В репозитории уже есть `data/db.json` с демо-данными. Запустите сервер и войдите под демо-аккаунтами выше (пароль `Demo@123456`, код приглашения `demo88`). Это самый быстрый способ познакомиться с функциями. **Перед реальной эксплуатацией обязательно смените пароли, как описано в разделе 4.**
+
+#### 4. Рабочая эксплуатация: отказаться от публичного демо-пароля
+Пароль `Demo@123456` общедоступен, поэтому в рабочей среде его нельзя оставлять. Выберите один из вариантов:
+
+**Вариант A — оставить демо-данные, но сразу сменить оба пароля**
+Войдите в `/admin.html` как `13800000001` / `Demo@123456`, откройте «Пароль для входа» (设置登录密码) и смените **пароль администратора** и **общий пароль сотрудников**. После смены `Demo@123456` перестанет работать. Демо-переговорные, пользователи и бронирования останутся — при необходимости отредактируйте или удалите их позже.
+
+**Вариант B — начать с пустой базы данных (рекомендуется для рабочей эксплуатации)**
+1. Сделайте резервную копию и удалите `data/db.json` (а также существующие `data/initial-*.txt`)
+2. Выполните `npm start`. Сервер создаст новую базу и сгенерирует два случайных начальных пароля:
+   - `data/initial-admin-password.txt` — пароль администратора
+   - `data/initial-member-password.txt` — общий пароль сотрудников
+3. В логе запуска будут указаны пути к файлам; файлы создаются один раз и **автоматически удаляются после смены соответствующего пароля**
+
+**Вариант C — задать начальные пароли переменными окружения (только для пустой базы)**
+После удаления `data/db.json` (или при новом развёртывании) задайте переменные перед первым запуском. Пароль должен быть не короче 8 символов и содержать и буквы, и цифры; иначе он игнорируется и генерируется случайный пароль:
+```bash
+# Linux / macOS
+INITIAL_ADMIN_PASSWORD='Admin@2026' INITIAL_MEMBER_PASSWORD='Staff@2026' npm start
+# Windows PowerShell
+$env:INITIAL_ADMIN_PASSWORD='Admin@2026'; $env:INITIAL_MEMBER_PASSWORD='Staff@2026'; npm start
+```
+Переменные действуют только тогда, когда в базе ещё нет действительного хеша пароля, то есть при первом запуске или после сброса базы.
+
+> При старте с пустой базы за администратором по умолчанию сохраняется демо-номер `13800000001`; после входа замените его на реальные данные.
+
+#### 5. Что сделать после первого входа
+1. Откройте <http://localhost:3456/admin.html> и войдите как `13800000001`: на пустой базе — с паролем из `data/initial-admin-password.txt`, в демо-режиме — с `Demo@123456`.
+2. Откройте «Пароль для входа» (设置登录密码), смените **пароль администратора**, затем **общий пароль сотрудников** (после успешной смены соответствующие файлы `data/initial-*.txt` удаляются автоматически).
+3. В разделе «Настройки → Организация» измените название организации, название сайта и код приглашения (замените `demo88`); при необходимости настройте правила бронирования, режим согласования и SMTP-уведомления.
+4. В разделе «Организация → Справочник» замените демо-пользователей на реальных сотрудников или удалите лишние демо-аккаунты; новые сотрудники могут сами зарегистрироваться в пользовательском приложении по новому коду приглашения.
+5. В разделе «Переговорные» создайте или настройте переговорные комнаты и обложки (в пустой базе список переговорных пуст).
+
+#### 6. Повседневная работа, резервное копирование и восстановление
+- Все данные находятся в двух местах: `data/db.json` (бизнес-данные и хеши паролей) и `public/uploads/` (загруженные изображения); регулярно копируйте эти два пути, чтобы переносить или восстанавливать систему.
+- Остановка — `Ctrl + C`; для постоянной работы используйте `pm2 start server.js --name meeting-room` или systemd.
+- Забыли пароль / потеряли файл начального пароля: сделайте копию `data/db.json`, удалите из него поля `settings.adminPassword` и `settings.memberPassword` и перезапустите сервер — он сгенерирует новые случайные начальные пароли и запишет их в `data/initial-*.txt` (если есть подозрение на утечку токенов, также очистите `adminTokens` и `sessions`). Либо восстановите резервную копию.
+
 ### Структура проекта
 
 ```
@@ -489,9 +729,9 @@ npm start
 
 ### Основные эндпоинты API
 
-Все эндпоинты принимают и возвращают JSON (загрузка файлов — `multipart/form-data`). Сотрудники идентифицируются заголовком `x-user-id`, администраторы аутентифицируются через `x-admin-token`.
+Все эндпоинты принимают и возвращают JSON (загрузка файлов — `multipart/form-data`). Сотрудники аутентифицируются серверными токенами сессий (заголовок `x-session-token` или `Authorization: Bearer <token>`), администраторы — через `x-admin-token`.
 
-- **Аутентификация**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `GET /api/admin/me`, `POST /api/user/login`
+- **Аутентификация**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `GET /api/admin/me`, `POST /api/user/login`, `POST /api/auth/logout`
 - **Конфигурация**: `GET /api/config`, `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/schedule`
 - **Пользователи**: `GET/POST /api/users`, `POST /api/users/join` (регистрация по коду приглашения), `PUT /api/users/me`, `PUT/DELETE /api/users/:id`, `GET/POST/DELETE /api/departments`
 - **Переговорные**: `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`, `POST /api/rooms/:id/cover`, `GET/POST /api/locks`, `DELETE /api/locks/:id`
