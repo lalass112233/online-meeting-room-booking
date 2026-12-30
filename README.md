@@ -30,24 +30,24 @@
 - **注册 / 加入企业**：凭员工邀请码 + 姓名 + 手机号自助注册，注册成功自动登录并回跳原目标页面
 - **登录**：手机号 + 组织统一密码，支持演示账号一键填充
 - **工作台首页**：轮播、通知条、统计卡（今日预约 / 会议室 / 员工数 / 预约总时长）、今日会议、会议室宫格
-- **会议室列表**：7 天日期条、搜索、封面卡、空闲/使用中状态胶囊、8–18 点小时刻度条（点小时直接预填时段）
-- **会议室详情**：设备清单、时段选择（点选 / 拖动）、7 天预订记录、会议室二维码
+- **会议室列表**：7 天日期条、搜索、封面卡、空闲/使用中状态胶囊、按后台开放时间与时段粒度（15/30/60 分钟）生成的可预约时段条（点时段直接预填，支持非整点开放时间）
+- **会议室详情**：设备清单、时段选择（点选 / 拖动，粒度跟随后台配置）、7 天预订记录、会议室二维码
 - **会议总览**：按会议室 / 日视图时间轴 / 单会议室周表 / 多会议室矩阵，支持导出图片与 Excel、切换周次
 - **邮件推送（SMTP）**：后台「组织管理 → 邮件提醒」可配置 SMTP 服务器/端口/加密/账号/授权码/发件人，支持发送测试邮件与查看最近发送记录；配置后自动发送预约成功、待审批、审批结果、预约取消通知及会议开始前提醒（默认提前 15 分钟，可调），员工在用户端「我的 → 邮箱提醒」绑定个人邮箱。
 - **预约流程**：会议室详情页选好连续时段点「确认预定」→ 独立「会议室预约」页（会议室卡片、日期/时段/时长条、会议主题/备注/参会人数；访客需另填姓名与手机号；批量预定开关支持按天/按周周期）→「立即预定」后进入「会议室预约详情」页：邮箱提醒条、状态标签、完整预定信息（会议室处可「修改预定」改期/改内容）、电脑端地址复制、底部「复制预约信息 / 分享会议」（复制转发文字、生成会议海报并保存、转发链接/系统分享），支持 `/?booking=<id>` 深链直达
 - **我的**：个人信息卡、邀请码、预约 / 物品入口、我的预约、我的服务、我的设置、退出登录；管理员额外可见「管理后台」入口
-- **会议室预定记录**：全部 / 待审核 / 未开始 / 进行中 / 已结束 / 已取消，仅显示本人预约
-- **其它**：物品领用、意见反馈、邮件提醒、邀请员工、会员权益、个人资料修改
+- **会议室预定记录**：全部 / 待审核 / 未开始 / 进行中 / 已结束 / 已过期 / 已取消，仅显示本人预约
+- **其它**：物品领用（借用/归还实时扣减库存并留存借用记录）、意见反馈（意见反馈与会后使用反馈均保存到服务端，后台可填写处理备注）、邮件提醒、邀请员工、会员权益、个人资料修改
 
 ### 管理后台（`/admin.html`）
 - **登录**：左右分屏登录页（手机号 + 密码、记住我、演示账号填充）
 - **工作台**：核心指标、7 日趋势、企业概况、今日日程、待办与审批
 - **会议总览**：单/多会议室周表、日视图时间轴（含当前时间线）、按会议室视图；导出图片 / Excel；每日固定时段锁定
 - **会议室管理**：列表（悬停显示「查看详情」）、排序、新增/编辑、封面 | 会议详情：7 天 × 30 分钟时间轴（**拖动连续选时段**直接建预约）、预订记录列表（筛选 / 分页 / 导出 / 转发文字 / 海报分享（与用户端同款会议海报，可下载 PNG）/ 打印）
-- **预约管理**：全部预约、待审核、批量通过/拒绝（含拒绝原因）、取消、新建预约
-- **物品管理**：台账字段（类型 / 编号 / 品牌 / 序列号 / 低库存预警 / 状态）
+- **预约管理**：全部预约、待审核、批量通过/拒绝（含拒绝原因）、取消、新建预约；列表真分页（10 / 20 / 50 条每页），待审核预约超过开始时间自动标记为「已过期」
+- **物品管理**：台账字段（类型 / 编号 / 品牌 / 序列号 / 低库存预警 / 状态）；支持后台借用 / 归还，查看借用记录与在用数量
 - **组织管理**：通讯录、部门架构、员工导出、邀请海报
-- **企业设置**：组织信息、预约规则（可预约天数 / 时段 / 粒度 / 预锁定时长）、三级审批模式（none / one / two）、会员设置、轮播图（最多 5 张、拖动排序、预览）、邮件提醒、会后反馈处理
+- **企业设置**：组织信息、预约规则（可预约天数 / 时段 / 粒度 / 预锁定时长）、三级审批模式（none / one / two）、会员设置、轮播图（最多 5 张、拖动排序、预览）、邮件提醒、会后反馈处理、意见反馈（独立页面，支持全部 / 待处理 / 已处理筛选与处理备注）
 - **顶栏**：组织下拉（改名等）、账号下拉（个人中心 / 改资料 / 改密码 / PC 端 / 退出）
 
 ## 快速开始
@@ -74,7 +74,7 @@ npm start
 | 成员 | 王敏 | `13800000003` | `admin888` |
 
 - 员工邀请码：`demo88`（可在后台「企业设置」中修改）
-- 首次登录后请尽快修改默认密码 `admin888`（成员登录密码同为组织统一密码，会随管理密码一起变更）
+- 首次登录后请尽快修改默认密码 `admin888`（成员登录密码为组织统一密码，与后台管理密码相互独立，可在后台分别修改）
 
 ## 目录结构
 
@@ -102,12 +102,12 @@ npm start
 
 所有接口均为 JSON（上传为 `multipart/form-data`）。会员端通过请求头 `x-user-id` 标识身份，管理端通过 `x-admin-token` 鉴权。
 
-- **鉴权**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`POST /api/user/login`
+- **鉴权**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`GET /api/admin/me`、`POST /api/user/login`
 - **配置**：`GET /api/config`、`GET/PUT /api/settings`、`GET /api/stats`、`GET /api/schedule`
 - **成员**：`GET/POST /api/users`、`POST /api/users/join`（邀请码注册）、`PUT /api/users/me`、`PUT/DELETE /api/users/:id`、`GET/POST/DELETE /api/departments`
 - **会议室**：`GET/POST /api/rooms`、`PUT/DELETE /api/rooms/:id`、`POST /api/rooms/:id/cover`、`GET/POST /api/locks`、`DELETE /api/locks/:id`
 - **预约**：`GET/POST /api/bookings`、`PUT/DELETE /api/bookings/:id`、`POST /api/bookings/:id/approve`、`POST /api/bookings/approve-batch`、`POST /api/bookings/cancel-batch`、`GET /api/bookings/export`、`GET /api/bookings/:id/qrcode`
-- **其它**：`GET/POST /api/items`、`GET/POST /api/carousel`、`POST /api/carousel/reorder`、`POST /api/upload`、`GET/POST /api/feedbacks`
+- **其它**：`GET/POST /api/items`、`GET /api/borrows?mine=1`、`GET/POST /api/borrows`、`POST /api/borrows/:id/return`、`GET/POST /api/carousel`、`POST /api/carousel/reorder`、`POST /api/upload`、`GET/POST /api/feedbacks`、`PUT /api/feedbacks/:id`
 
 ## 部署提示
 
@@ -158,24 +158,24 @@ A lightweight, ready-to-run **meeting room booking & management system** built w
 - **Sign up / join organization**: self-register with an employee invite code + name + phone number; signs in automatically and redirects back.
 - **Sign in**: phone number + organization-wide password, with one-click demo account autofill.
 - **Home dashboard**: carousel, notice bar, stat cards (today's bookings / rooms / employees / total booked hours), today's meetings and a room grid.
-- **Room list**: 7-day date strip, search, cover cards, free/in-use status pills, and an 08:00–18:00 hourly bar (click an hour to prefill a time range).
-- **Room detail**: equipment list, slot picker (click or drag), 7-day booking list and a room QR code.
+- **Room list**: 7-day date strip, search, cover cards, free/in-use status pills, and a slot bar generated from the configured opening hours and slot granularity (15/30/60 min; click a slot to prefill, non-whole-hour opening times supported).
+- **Room detail**: equipment list, slot picker (click or drag, aligned to the configured granularity), 7-day booking list and a room QR code.
 - **Schedule overview**: by room, day timeline, single-room weekly grid or multi-room matrix; export to image / Excel; switch weeks.
 - **Email notifications (SMTP)**: configure host, port, encryption, account, authorization code and sender under *Organization → Email Reminders*; send a test email and review recent deliveries. Once configured, the system automatically sends booking confirmations, pending-approval notices, approval results, cancellation notices and pre-meeting reminders (default 15 minutes ahead, configurable). Employees bind their personal email under *Me → Email Reminder*.
 - **Booking flow**: select contiguous slots on the room detail page → dedicated booking page (room card, date/time/duration strip, title/notes/attendee count; guests additionally fill in name and phone; a batch-booking switch supports daily/weekly recurrence) → *Book Now* opens the booking detail page with an email-reminder banner, status tag and complete booking info (with *Modify Booking* on the room row), a copyable desktop link, and bottom actions *Copy Booking Info* / *Share Meeting* (copy text, generate and save a meeting poster as PNG, forward link / system share). Deep links via `/?booking=<id>` are supported.
 - **Me**: profile card, invite code, bookings/items shortcuts, my bookings, my services, settings and sign out; admins also see the Admin Console entry.
-- **My bookings**: All / Pending Approval / Upcoming / Ongoing / Ended / Cancelled — own bookings only.
-- **Others**: item checkout, feedback, email reminders, invite employees, membership benefits and profile editing.
+- **My bookings**: All / Pending Approval / Upcoming / Ongoing / Ended / Expired / Cancelled — own bookings only.
+- **Others**: item checkout (borrow/return updates stock in real time and keeps borrowing records), feedback (general feedback and post-meeting ratings are stored server-side and can be replied to by admins), email reminders, invite employees, membership benefits and profile editing.
 
 #### Admin console (`/admin.html`)
 - **Login**: split-screen sign-in (phone + password, remember me, demo account autofill).
 - **Dashboard**: key metrics, 7-day trend, organization overview, today's schedule, to-dos and approvals.
 - **Schedule overview**: single/multi-room weekly grids, day timeline with a current-time indicator, per-room view; image / Excel export; lock recurring daily time slots.
 - **Rooms**: list (hover for details), reorder, create/edit and cover upload. Room detail offers a 7-day × 30-minute timeline — **drag across contiguous slots to create a booking directly** — plus a booking list (filter / paginate / export / forward text / share poster, the same meeting poster as the user app, downloadable as PNG / print).
-- **Bookings**: all bookings, pending approval, batch approve/reject (with rejection reason), cancel and create booking.
-- **Items**: asset register fields (type / code / brand / serial number / low-stock alert / status).
+- **Bookings**: all bookings, pending approval, batch approve/reject (with rejection reason), cancel and create booking; real pagination (10 / 20 / 50 per page) and pending bookings automatically marked Expired once their start time passes.
+- **Items**: asset register fields (type / code / brand / serial number / low-stock alert / status); borrow/return actions with borrowing records and in-use counts.
 - **Organization**: directory, departments, employee export and invite poster.
-- **Settings**: organization info, booking rules (days ahead, time range, slot granularity, pre-lock minutes), approval modes (`none` / `one` / `two` levels), membership, carousel (up to 5 images, drag to reorder, preview), email reminders and post-meeting feedback handling.
+- **Settings**: organization info, booking rules (days ahead, time range, slot granularity, pre-lock minutes), approval modes (`none` / `one` / `two` levels), membership, carousel (up to 5 images, drag to reorder, preview), email reminders, post-meeting feedback handling and a dedicated Feedback page (All / Pending / Resolved filters with admin reply notes).
 - **Top bar**: organization dropdown (rename, etc.) and account dropdown (profile / edit profile / change password / PC view / sign out).
 
 ### Quick start
@@ -202,7 +202,7 @@ npm start
 | Member | Wang Min (王敏) | `13800000003` | `admin888` |
 
 - Employee invite code: `demo88` (editable in Admin → Settings).
-- Please change the default password `admin888` after first sign-in. Member passwords are the organization-wide password and change together with the admin password.
+- Please change the default password `admin888` after first sign-in. The member password is the organization-wide password and is independent from the admin password; both can be changed separately in the admin console.
 
 ### Project structure
 
@@ -231,13 +231,13 @@ npm start
 
 All endpoints accept and return JSON (uploads use `multipart/form-data`). Members are identified by the `x-user-id` request header; admins are authenticated with `x-admin-token`.
 
-- **Auth**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `POST /api/user/login`
+- **Auth**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `GET /api/admin/me`, `POST /api/user/login`
 - **Config**: `GET /api/config`, `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/schedule`
 - **Users**: `GET/POST /api/users`, `POST /api/users/join` (invite-code registration), `PUT /api/users/me`, `PUT/DELETE /api/users/:id`, `GET/POST/DELETE /api/departments`
 - **Rooms**: `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`, `POST /api/rooms/:id/cover`, `GET/POST /api/locks`, `DELETE /api/locks/:id`
 - **Bookings**: `GET/POST /api/bookings`, `PUT/DELETE /api/bookings/:id`, `POST /api/bookings/:id/approve`, `POST /api/bookings/approve-batch`, `POST /api/bookings/cancel-batch`, `GET /api/bookings/export`, `GET /api/bookings/:id/qrcode`
 - **Email & branding**: `GET/PUT /api/settings/smtp`, `POST /api/settings/smtp/test`, `POST /api/settings/logo`, `DELETE /api/settings/logo`
-- **Others**: `GET/POST /api/items`, `GET/POST /api/carousel`, `POST /api/carousel/reorder`, `POST /api/upload`, `GET/POST /api/feedbacks`
+- **Others**: `GET/POST /api/items`, `GET /api/borrows?mine=1`, `GET/POST /api/borrows`, `POST /api/borrows/:id/return`, `GET/POST /api/carousel`, `POST /api/carousel/reorder`, `POST /api/upload`, `GET/POST /api/feedbacks`, `PUT /api/feedbacks/:id`
 
 ### Deployment notes
 
@@ -288,24 +288,24 @@ Node.js + Express で構築した、軽量ですぐに使える**会議室予約
 - **新規登録 / 組織への参加**：社員招待コード + 氏名 + 携帯番号でセルフ登録。登録後は自動ログインし、元の画面へ戻ります。
 - **ログイン**：携帯番号 + 組織共通パスワード。デモアカウントのワンクリック入力に対応。
 - **ホームダッシュボード**：カルーセル、お知らせバー、統計カード（本日の予約 / 会議室 / 社員数 / 予約合計時間）、本日の会議、会議室グリッド。
-- **会議室一覧**：7 日分の日付バー、検索、カバーカード、空き/使用中のステータスピル、8:00〜18:00 の時間バー（時間をクリックすると時間帯が自動入力）。
-- **会議室詳細**：設備リスト、時間帯選択（クリック / ドラッグ）、7 日間の予約一覧、会議室 QR コード。
+- **会議室一覧**：7 日分の日付バー、検索、カバーカード、空き/使用中のステータスピル、管理画面の開室時間と時間帯の粒度（15/30/60 分）から生成される時間バー（クリックで時間帯を自動入力、正時以外の開室時間にも対応）。
+- **会議室詳細**：設備リスト、時間帯選択（クリック / ドラッグ、粒度は管理画面の設定に従う）、7 日間の予約一覧、会議室 QR コード。
 - **予約概要**：会議室別 / 日別タイムライン / 単一会議室の週表示 / 複数会議室マトリクス。画像・Excel 書き出し、週の切替に対応。
 - **メール通知（SMTP）**：管理画面「組織管理 → メールリマインダー」で SMTP サーバー/ポート/暗号化/アカウント/認証コード/送信元を設定でき、テスト送信と直近の送信履歴を確認できます。設定後は予約確定、承認待ち、承認結果、予約キャンセル、会議開始前リマインダー（デフォルト 15 分前、変更可能）を自動送信。社員はユーザーアプリ「マイ → メールリマインダー」で個人メールを登録します。
 - **予約フロー**：会議室詳細で連続した時間帯を選択 → 専用の予約ページ（会議室カード、日付/時間帯/所要時間バー、会議タイトル/メモ/参加人数。ゲストは氏名と携帯番号も入力。まとめて予約スイッチで日次/週次の繰り返し予約）→「今すぐ予約」で予約詳細ページへ。メールリマインダーバー、ステータスタグ、予約内容の詳細（会議室行の「予約を変更」で日時や内容を変更可能）、PC 用リンクのコピー、下部の「予約情報をコピー / 会議を共有」（転送テキストのコピー、会議ポスターを生成して PNG 保存、リンク転送 / システム共有）を備え、`/?booking=<id>` のディープリンクにも対応します。
 - **マイ**：プロフィールカード、招待コード、予約/備品へのショートカット、自分の予約、マイサービス、設定、ログアウト。管理者には「管理画面」入口も表示されます。
-- **自分の予約**：すべて / 承認待ち / 開始前 / 開催中 / 終了 / キャンセル済み。自分の予約のみ表示されます。
-- **その他**：備品貸出、フィードバック、メールリマインダー、社員招待、会員特典、プロフィール編集。
+- **自分の予約**：すべて / 承認待ち / 開始前 / 開催中 / 終了 / 期限切れ / キャンセル済み。自分の予約のみ表示されます。
+- **その他**：備品貸出（貸出/返却で在庫を即時反映し、貸出履歴を保存）、フィードバック（通常の意見と会議後評価をサーバーに保存し、管理画面から対応メモを記入可能）、メールリマインダー、社員招待、会員特典、プロフィール編集。
 
 #### 管理画面（`/admin.html`）
 - **ログイン**：左右分割レイアウトのログイン画面（携帯番号 + パスワード、ログイン状態を保持、デモアカウント入力）。
 - **ダッシュボード**：主要指標、7 日間の推移、組織概要、本日の予定、タスクと承認。
 - **予約概要**：単一/複数会議室の週表示、現在時刻ライン付きの日別タイムライン、会議室別ビュー。画像 / Excel 書き出し、毎日の固定時間帯ロック。
 - **会議室管理**：一覧（ホバーで「詳細を表示」）、並び替え、新規作成/編集、カバー画像。会議室詳細では 7 日 × 30 分のタイムライン上を**ドラッグして連続選択し、予約を直接作成**できるほか、予約一覧（絞り込み / ページング / 書き出し / 転送テキスト / ポスター共有（ユーザーアプリと同じ会議ポスター、PNG ダウンロード可）/ 印刷）も利用できます。
-- **予約管理**：すべての予約、承認待ち、一括承認/却下（却下理由付き）、キャンセル、新規予約。
-- **備品管理**：台帳項目（種別 / 番号 / ブランド / シリアル / 在庫不足アラート / 状態）。
+- **予約管理**：すべての予約、承認待ち、一括承認/却下（却下理由付き）、キャンセル、新規予約。一覧は実ページング（10/20/50 件）に対応し、承認待ちのまま開始時刻を過ぎた予約は自動的に「期限切れ」と表示されます。
+- **備品管理**：台帳項目（種別 / 番号 / ブランド / シリアル / 在庫不足アラート / 状態）。管理画面から貸出/返却でき、貸出履歴と貸出中の数量を確認できます。
 - **組織管理**：連絡先ディレクトリ、部署構成、社員書き出し、招待ポスター。
-- **設定**：組織情報、予約ルール（予約可能日数 / 時間帯 / 粒度 / 事前ロック時間）、承認モード（`none` / `one` / `two`）、会員設定、カルーセル（最大 5 枚、ドラッグ並び替え、プレビュー）、メールリマインダー、会議後フィードバック対応。
+- **設定**：組織情報、予約ルール（予約可能日数 / 時間帯 / 粒度 / 事前ロック時間）、承認モード（`none` / `one` / `two`）、会員設定、カルーセル（最大 5 枚、ドラッグ並び替え、プレビュー）、メールリマインダー、会議後フィードバック対応、意見フィードバック（専用ページ、すべて / 未対応 / 対応済みの絞り込みと対応メモ）。
 - **トップバー**：組織ドロップダウン（名称変更など）、アカウントドロップダウン（プロフィール / 編集 / パスワード変更 / PC 表示 / ログアウト）。
 
 ### クイックスタート
@@ -332,7 +332,7 @@ npm start
 | メンバー | 王敏（Wang Min） | `13800000003` | `admin888` |
 
 - 社員招待コード：`demo88`（管理画面の「設定」で変更可能）
-- 初回ログイン後はデフォルトパスワード `admin888` を速やかに変更してください。メンバーのパスワードは組織共通で、管理者パスワードと一緒に変更されます。
+- 初回ログイン後はデフォルトパスワード `admin888` を速やかに変更してください。メンバーのパスワードは組織共通ですが管理者パスワードとは独立しており、管理画面で別々に変更できます。
 
 ### ディレクトリ構成
 
@@ -361,13 +361,13 @@ npm start
 
 すべてのエンドポイントは JSON を受け取り返します（アップロードは `multipart/form-data`）。メンバーは `x-user-id` ヘッダーで識別され、管理者は `x-admin-token` で認証されます。
 
-- **認証**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`POST /api/user/login`
+- **認証**：`POST /api/admin/login`、`POST /api/admin/logout`、`POST /api/admin/password`、`GET /api/admin/me`、`POST /api/user/login`
 - **設定**：`GET /api/config`、`GET/PUT /api/settings`、`GET /api/stats`、`GET /api/schedule`
 - **ユーザー**：`GET/POST /api/users`、`POST /api/users/join`（招待コード登録）、`PUT /api/users/me`、`PUT/DELETE /api/users/:id`、`GET/POST/DELETE /api/departments`
 - **会議室**：`GET/POST /api/rooms`、`PUT/DELETE /api/rooms/:id`、`POST /api/rooms/:id/cover`、`GET/POST /api/locks`、`DELETE /api/locks/:id`
 - **予約**：`GET/POST /api/bookings`、`PUT/DELETE /api/bookings/:id`、`POST /api/bookings/:id/approve`、`POST /api/bookings/approve-batch`、`POST /api/bookings/cancel-batch`、`GET /api/bookings/export`、`GET /api/bookings/:id/qrcode`
 - **メール・ブランド**：`GET/PUT /api/settings/smtp`、`POST /api/settings/smtp/test`、`POST /api/settings/logo`、`DELETE /api/settings/logo`
-- **その他**：`GET/POST /api/items`、`GET/POST /api/carousel`、`POST /api/carousel/reorder`、`POST /api/upload`、`GET/POST /api/feedbacks`
+- **その他**：`GET/POST /api/items`、`GET /api/borrows?mine=1`、`GET/POST /api/borrows`、`POST /api/borrows/:id/return`、`GET/POST /api/carousel`、`POST /api/carousel/reorder`、`POST /api/upload`、`GET/POST /api/feedbacks`、`PUT /api/feedbacks/:id`
 
 ### デプロイのヒント
 
@@ -418,24 +418,24 @@ npm start
 - **Регистрация / присоединение к организации**: самостоятельная регистрация по коду приглашения, имени и номеру телефона; автоматический вход и возврат на исходную страницу.
 - **Вход**: номер телефона + общий пароль организации, автозаполнение демо-аккаунта в один клик.
 - **Главная панель**: карусель, строка уведомлений, карточки статистики (бронирования за сегодня / переговорные / сотрудники / всего часов), встречи на сегодня и сетка переговорных.
-- **Список переговорных**: полоса дат на 7 дней, поиск, карточки с обложками, статусы «свободна / занята», шкала часов с 08:00 до 18:00 (клик по часу предзаполняет интервал).
-- **Карточка переговорной**: список оборудования, выбор интервалов (клик или перетаскивание), бронирования на 7 дней, QR-код переговорной.
+- **Список переговорных**: полоса дат на 7 дней, поиск, карточки с обложками, статусы «свободна / занята», шкала интервалов, формируемая по настроенному времени работы и шагу слотов (15/30/60 мин; клик предзаполняет интервал, поддерживается время открытия не только на целый час).
+- **Карточка переговорной**: список оборудования, выбор интервалов (клик или перетаскивание, шаг берётся из настроек), бронирования на 7 дней, QR-код переговорной.
 - **Обзор расписания**: по переговорным, таймлайн по дням, недельная сетка одной переговорной или матрица нескольких переговорных; экспорт в изображение и Excel; переключение недель.
 - **Уведомления по почте (SMTP)**: в разделе «Организация → Напоминания по почте» настраиваются сервер SMTP, порт, шифрование, аккаунт, код авторизации и отправитель; доступны отправка тестового письма и журнал последних отправок. После настройки автоматически отправляются подтверждение бронирования, уведомление о необходимости согласования, результат согласования, уведомление об отмене и напоминание перед началом встречи (по умолчанию за 15 минут, настраивается). Сотрудники привязывают личную почту в разделе «Профиль → Напоминания по почте».
 - **Процесс бронирования**: выбор непрерывных интервалов в карточке переговорной → отдельная страница бронирования (карточка переговорной, дата/время/длительность, тема, заметки, число участников; гостям нужно указать имя и телефон; переключатель пакетного бронирования для ежедневного/еженедельного повторения) → «Забронировать» открывает страницу деталей бронирования: баннер напоминания, статус, полная информация (в строке переговорной — «Изменить бронирование»), копирование ссылки для ПК и нижние действия «Копировать информацию / Поделиться встречей» (копирование текста, создание и сохранение постера встречи в PNG, отправка ссылки / системный шаринг). Поддерживаются прямые ссылки `/?booking=<id>`.
 - **Профиль**: карточка пользователя, код приглашения, быстрые переходы к бронированиям и инвентарю, мои бронирования, мои сервисы, настройки, выход; администратор дополнительно видит вход в панель управления.
-- **Мои бронирования**: все / ожидают согласования / предстоящие / идут сейчас / завершённые / отменённые — только собственные.
-- **Прочее**: получение инвентаря, обратная связь, напоминания по почте, приглашение сотрудников, преимущества участника, редактирование профиля.
+- **Мои бронирования**: все / ожидают согласования / предстоящие / идут сейчас / завершённые / просроченные / отменённые — только собственные.
+- **Прочее**: получение инвентаря (выдача/возврат сразу меняют остаток и сохраняют историю), обратная связь (обычные отзывы и оценки после встреч хранятся на сервере, администратор может оставить комментарий), напоминания по почте, приглашение сотрудников, преимущества участника, редактирование профиля.
 
 #### Панель администратора (`/admin.html`)
 - **Вход**: экран входа с разделением на две части (телефон + пароль, «запомнить меня», подстановка демо-аккаунта).
 - **Панель управления**: ключевые показатели, динамика за 7 дней, обзор организации, расписание на сегодня, задачи и согласования.
 - **Обзор расписания**: недельные сетки одной/нескольких переговорных, таймлайн по дням с индикатором текущего времени, вид по переговорным; экспорт в изображение / Excel; блокировка постоянных ежедневных интервалов.
 - **Управление переговорными**: список (подробности при наведении), сортировка, создание/редактирование, загрузка обложки. В карточке переговорной — таймлайн 7 дней × 30 минут: **проведите мышью по непрерывным интервалам, чтобы сразу создать бронирование**, а также список бронирований (фильтр / страницы / экспорт / текст для пересылки / постер (такой же постер встречи, как в приложении, PNG) / печать).
-- **Управление бронированиями**: все бронирования, ожидающие согласования, массовое подтверждение/отклонение (с причиной), отмена, создание бронирования.
-- **Управление инвентарём**: поля учёта (тип / код / бренд / серийный номер / предупреждение о низком остатке / статус).
+- **Управление бронированиями**: все бронирования, ожидающие согласования, массовое подтверждение/отклонение (с причиной), отмена, создание бронирования; список с постраничным выводом (10/20/50 строк), а ожидающие согласования бронирования по истечении времени начала автоматически помечаются как «просрочено».
+- **Управление инвентарём**: поля учёта (тип / код / бренд / серийный номер / предупреждение о низком остатке / статус); доступны выдача/возврат из панели, история выдач и количество выданного.
 - **Организация**: справочник контактов, структура подразделений, экспорт сотрудников, постер с приглашением.
-- **Настройки**: информация об организации, правила бронирования (дней вперёд / время работы / шаг слотов / время предварительной блокировки), режимы согласования (`none` / `one` / `two`), настройки участников, карусель (до 5 изображений, перетаскивание, предпросмотр), напоминания по почте, работа с отзывами после встреч.
+- **Настройки**: информация об организации, правила бронирования (дней вперёд / время работы / шаг слотов / время предварительной блокировки), режимы согласования (`none` / `one` / `two`), настройки участников, карусель (до 5 изображений, перетаскивание, предпросмотр), напоминания по почте, работа с отзывами после встреч, отдельная страница «Обратная связь» (фильтры все / в ожидании / обработано и комментарий администратора).
 - **Верхняя панель**: меню организации (переименование и др.) и меню аккаунта (профиль / редактирование / смена пароля / ПК-версия / выход).
 
 ### Быстрый старт
@@ -462,7 +462,7 @@ npm start
 | Сотрудник | Ван Минь (王敏) | `13800000003` | `admin888` |
 
 - Код приглашения сотрудника: `demo88` (можно изменить в «Настройках» панели администратора).
-- После первого входа смените пароль по умолчанию `admin888`; пароль сотрудников является общим паролем организации и меняется вместе с паролем администратора.
+- После первого входа смените пароль по умолчанию `admin888`; пароль сотрудников является общим паролем организации, но не зависит от пароля администратора — оба можно менять отдельно в панели администратора.
 
 ### Структура проекта
 
@@ -491,13 +491,13 @@ npm start
 
 Все эндпоинты принимают и возвращают JSON (загрузка файлов — `multipart/form-data`). Сотрудники идентифицируются заголовком `x-user-id`, администраторы аутентифицируются через `x-admin-token`.
 
-- **Аутентификация**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `POST /api/user/login`
+- **Аутентификация**: `POST /api/admin/login`, `POST /api/admin/logout`, `POST /api/admin/password`, `GET /api/admin/me`, `POST /api/user/login`
 - **Конфигурация**: `GET /api/config`, `GET/PUT /api/settings`, `GET /api/stats`, `GET /api/schedule`
 - **Пользователи**: `GET/POST /api/users`, `POST /api/users/join` (регистрация по коду приглашения), `PUT /api/users/me`, `PUT/DELETE /api/users/:id`, `GET/POST/DELETE /api/departments`
 - **Переговорные**: `GET/POST /api/rooms`, `PUT/DELETE /api/rooms/:id`, `POST /api/rooms/:id/cover`, `GET/POST /api/locks`, `DELETE /api/locks/:id`
 - **Бронирования**: `GET/POST /api/bookings`, `PUT/DELETE /api/bookings/:id`, `POST /api/bookings/:id/approve`, `POST /api/bookings/approve-batch`, `POST /api/bookings/cancel-batch`, `GET /api/bookings/export`, `GET /api/bookings/:id/qrcode`
 - **Почта и брендинг**: `GET/PUT /api/settings/smtp`, `POST /api/settings/smtp/test`, `POST /api/settings/logo`, `DELETE /api/settings/logo`
-- **Прочее**: `GET/POST /api/items`, `GET/POST /api/carousel`, `POST /api/carousel/reorder`, `POST /api/upload`, `GET/POST /api/feedbacks`
+- **Прочее**: `GET/POST /api/items`, `GET /api/borrows?mine=1`, `GET/POST /api/borrows`, `POST /api/borrows/:id/return`, `GET/POST /api/carousel`, `POST /api/carousel/reorder`, `POST /api/upload`, `GET/POST /api/feedbacks`, `PUT /api/feedbacks/:id`
 
 ### Развёртывание
 

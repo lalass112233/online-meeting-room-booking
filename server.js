@@ -36,6 +36,33 @@ function maskPhone(phone) {
   const s = String(phone);
   return s.length >= 7 ? s.slice(0, 3) + "****" + s.slice(-4) : s;
 }
+// 前端回填的脱敏手机号（含 * 或与当前掩码一致）视为「不修改」，避免掩码覆盖真实号码
+function isMaskedPhone(v, current) {
+  const s = String(v == null ? "" : v).trim();
+  return s.includes("*") || !!(current && s === maskPhone(current));
+}
+function isValidDateStr(v) {
+  const s = String(v || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  return fmtDate(parseDate(s)) === s;
+}
+function isValidTimeStr(v) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ""));
+}
+function parseAttendees(v) {
+  if (v === undefined || v === null || String(v).trim() === "") return null;
+  const n = Number(v);
+  return Number.isInteger(n) ? n : NaN;
+}
+function validateAttendees(v, room) {
+  const n = parseAttendees(v);
+  if (n === null) return "";
+  const cap = Number(room && room.capacity) || 0;
+  if (!Number.isInteger(n) || n < 1 || (cap && n > cap)) {
+    return "参会人数需为 1 - " + (cap || 1) + " 之间的整数";
+  }
+  return "";
+}
 function escHtml(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -134,19 +161,30 @@ function migrateRoom(r, idx) {
 
 function bookingStatus(b, settings) {
   if (b.status === "cancelled") return "cancelled";
-  if (b.status === "pending") return "pending";
   const today = fmtDate(new Date());
   const t = nowTime();
+  // 待审核预约到达开始时间仍未审批 → 自动视为已过期，不再占用时段/待办
+  if (b.status === "pending") {
+    if (b.date < today || (b.date === today && t >= b.start)) return "expired";
+    return "pending";
+  }
   if (b.date > today || (b.date === today && t < b.start)) return "upcoming";
   if (b.date === today && t >= b.start && t < b.end) return "ongoing";
   return "ended";
 }
 
-const STATUS_LABELS = { pending: "待审核", upcoming: "未开始", ongoing: "进行中", ended: "已结束", cancelled: "已取消" };
+// 是否仍生效（未取消、且非过期未审核），用于冲突判断、统计与排期展示
+function isActiveBooking(b, settings) {
+  if (!b || b.status === "cancelled") return false;
+  if (b.status === "pending" && bookingStatus(b, settings || {}) === "expired") return false;
+  return true;
+}
+
+const STATUS_LABELS = { pending: "待审核", upcoming: "未开始", ongoing: "进行中", ended: "已结束", cancelled: "已取消", expired: "已过期" };
 
 function enrichBooking(b, settings, isAdmin, currentUser) {
   const status = bookingStatus(b, settings);
-  const isOwner = !!(currentUser && (b.bookerId === currentUser.id || b.booker === currentUser.name));
+  const isOwner = !!(currentUser && b.bookerId && b.bookerId === currentUser.id);
   const canSeeDetail = isAdmin || !!settings.showAllTopics || isOwner;
   return Object.assign({}, b, {
     status,
@@ -156,7 +194,8 @@ function enrichBooking(b, settings, isAdmin, currentUser) {
     title: canSeeDetail ? b.title : "已占用",
     note: canSeeDetail ? b.note : "",
     phone: isAdmin || isOwner ? b.phone : maskPhone(b.phone),
-    canCancel: status !== "cancelled" && status !== "ended" && (isAdmin || isOwner)
+    // 仅待审核/未开始的预约可取消；进行中与已结束均不可取消
+    canCancel: (status === "pending" || status === "upcoming") && (isAdmin || isOwner)
   });
 }
 
@@ -165,6 +204,45 @@ function generateSlots(start, end, stepMin) {
   const s = timeToMin(start), e = timeToMin(end);
   for (let m = s; m < e; m += stepMin) out.push(minToTime(m) + "-" + minToTime(Math.min(m + stepMin, e)));
   return out;
+}
+
+// 时间段合法性：格式、先后顺序、开放时段、粒度（POST 与 PUT 共用）
+function validateBookingTime(s, start, end) {
+  if (!isValidTimeStr(start) || !isValidTimeStr(end)) return "请选择有效的时间段";
+  const sm = timeToMin(start), em = timeToMin(end);
+  if (em <= sm) return "结束时间必须晚于开始时间";
+  if (sm < timeToMin(s.timeStart) || em > timeToMin(s.timeEnd)) {
+    return "预定时间需在 " + s.timeStart + " - " + s.timeEnd + " 之间";
+  }
+  const step = Number(s.slotMinutes) || 30;
+  if ((sm - timeToMin(s.timeStart)) % step !== 0 || (em - sm) % step !== 0) {
+    return "时间段需按 " + step + " 分钟为单位选择";
+  }
+  return "";
+}
+
+// 完整校验（PUT 改期用）：日期范围、锁定时间、会议室冲突、锁定时段冲突
+function validateBookingSlot(db, opts) {
+  const s = db.settings;
+  const date = String(opts.date || ""), start = String(opts.start || ""), end = String(opts.end || "");
+  if (!isValidDateStr(date)) return { status: 400, error: "日期格式不正确" };
+  const timeErr = validateBookingTime(s, start, end);
+  if (timeErr) return { status: 400, error: timeErr };
+  const today = fmtDate(new Date());
+  if (date < today) return { status: 400, error: "不能预定过去的日期" };
+  const maxDate = addDays(today, Number(s.bookDaysAhead) - 1);
+  if (date > maxDate) return { status: 400, error: "当前账号最多可预约未来 " + s.bookDaysAhead + " 天" };
+  const preLock = Number(s.preLockMinutes) || 0;
+  if (opts.enforcePreLock !== false && preLock > 0 && date === today && timeToMin(start) < nowMin() + preLock) {
+    return { status: 400, error: "会议开始前 " + preLock + " 分钟已锁定" };
+  }
+  if (bookingConflict(db, { id: opts.excludeId || "", date, roomId: opts.roomId, start, end })) {
+    return { status: 409, error: "该时段已被预约" };
+  }
+  if (lockConflict(db, opts.roomId, date, start, end)) {
+    return { status: 409, error: "该时段已被锁定，无法预约" };
+  }
+  return null;
 }
 
 function saveDB(db) {
@@ -181,6 +259,7 @@ function loadDB() {
   }
   if (raw.version !== 2) {
     const settings = Object.assign(defaultSettings(), raw.settings || {});
+    if (!settings.memberPassword) settings.memberPassword = settings.adminPassword || DEFAULT_ADMIN_PASSWORD;
     const rooms = (raw.rooms || []).map(migrateRoom);
     const users = raw.users && raw.users.length ? raw.users : defaultUsers();
     const bookings = (raw.bookings || []).map(b => {
@@ -200,8 +279,9 @@ function loadDB() {
       bookings,
       locks: raw.locks || [],
       departments: raw.departments && raw.departments.length ? raw.departments : defaultDepartments(),
-      feedbacks: raw.feedbacks || [],
+      feedbacks: (raw.feedbacks || []).map(f => Object.assign({ photo: "", status: "待处理", reply: "" }, f, { kind: f.kind || (f.bookingId ? "booking" : "general") })),
       items: raw.items && raw.items.length ? raw.items : defaultItems(),
+      borrows: Array.isArray(raw.borrows) ? raw.borrows : [],
       carousel: raw.carousel || defaultCarousel(),
       adminTokens: raw.adminTokens || []
     };
@@ -255,6 +335,10 @@ function loadDB() {
     if (!raw.settings.approvalMode) raw.settings.approvalMode = raw.settings.requireApproval ? "one" : "none";
     raw.settings.requireApproval = raw.settings.approvalMode !== "none";
   }
+  // 员工统一登录密码与管理员登录密码拆分；旧库首次迁移时沿用原管理密码，避免全体成员登录失效
+  if (!raw.settings.memberPassword) {
+    raw.settings.memberPassword = String((raw.settings && raw.settings.adminPassword) || "") || DEFAULT_ADMIN_PASSWORD;
+  }
   raw.settings.smtp = Object.assign(defaultSmtp(), raw.settings.smtp || {});
   if (!raw.mailLog) raw.mailLog = [];
   if (!raw.items) raw.items = defaultItems();
@@ -265,7 +349,9 @@ function loadDB() {
   raw.users = raw.users.map(u => Object.assign({ email: "", emailReminder: true }, u));
   if (!raw.departments) raw.departments = defaultDepartments();
   if (!raw.feedbacks) raw.feedbacks = [];
-  else raw.feedbacks = raw.feedbacks.map(f => Object.assign({ photo: "", status: "待处理" }, f));
+  else raw.feedbacks = raw.feedbacks.map(f => Object.assign({ photo: "", status: "待处理", reply: "" }, f, { kind: f.kind || (f.bookingId ? "booking" : "general") }));
+  if (!Array.isArray(raw.borrows)) raw.borrows = [];
+  else raw.borrows = raw.borrows.map(r => Object.assign({ quantity: 1, status: "borrowed", returnedAt: "", borrowerId: "", borrowerName: "", itemName: "", category: "" }, r));
   if (!raw.locks) raw.locks = [];
   if (!raw.adminTokens) raw.adminTokens = [];
   return raw;
@@ -554,14 +640,54 @@ function removeLogoFile(url) {
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
+// 有效管理员令牌对应的管理员账号（新令牌记录登录账号 id，旧令牌回退到默认管理员）
+function adminActor(req, db) {
+  db = db || loadDB();
+  const token = req.headers["x-admin-token"];
+  if (!token) return null;
+  const found = (db.adminTokens || []).find(t => t.token === token);
+  if (!found) return null;
+  const byId = found.userId && db.users.find(u => u.id === found.userId);
+  return byId || db.users.find(u => u.id === "u1" && u.role === "admin") || db.users.find(u => u.role === "admin") || null;
+}
+
 function currentUser(req) {
   if (req.headers["x-guest"] === "1") return null;
   const db = loadDB();
   const id = req.headers["x-user-id"] || req.query.userId;
-  return (id && db.users.find(u => u.id === id)) || db.users.find(u => u.role === "admin") || db.users[0] || null;
+  if (id) {
+    const u = db.users.find(x => x.id === id);
+    if (u) return u;
+  }
+  const admin = adminActor(req, db);
+  if (admin) return admin;
+  return db.users.find(u => u.role === "admin") || db.users[0] || null;
 }
 
 function isStaff(u) { return !!(u && u.role === "admin"); }
+
+// 仅采信请求显式携带的身份（不套用 currentUser 的无头兜底），用于写操作鉴权，避免匿名请求被当成管理员
+function requestActor(req) {
+  if (req.headers["x-guest"] === "1") return null;
+  const id = req.headers["x-user-id"] || req.query.userId;
+  if (!id) return null;
+  const db = loadDB();
+  return db.users.find(u => u.id === id) || null;
+}
+
+// 兼容带管理员令牌的后台请求：优先显式员工身份，其次有效管理员令牌对应的管理员账号
+function explicitUser(req, db) {
+  db = db || loadDB();
+  if (req.headers["x-guest"] === "1") return null;
+  const id = req.headers["x-user-id"] || req.query.userId;
+  if (id) return db.users.find(u => u.id === id) || null;
+  return adminActor(req, db);
+}
+
+function adminTokenValid(req, db) {
+  const token = req.headers["x-admin-token"];
+  return !!(token && (db.adminTokens || []).some(t => t.token === token));
+}
 
 function requireAdmin(req, res, next) {
   const token = req.headers["x-admin-token"];
@@ -585,19 +711,23 @@ app.post("/api/admin/login", (req, res) => {
   const db = loadDB();
   const { password } = req.body || {};
   const phone = String((req.body || {}).phone || "").trim();
+  let adminUser = null;
   if (phone) {
     const u = db.users.find(x => x.phone === phone);
     if (!u || u.role !== "admin" || password !== db.settings.adminPassword) {
       return res.status(403).json({ error: "手机号或密码错误" });
     }
+    adminUser = u;
   } else if (password !== db.settings.adminPassword) {
     return res.status(403).json({ error: "密码错误" });
+  } else {
+    adminUser = db.users.find(u => u.id === "u1" && u.role === "admin") || db.users.find(u => u.role === "admin") || null;
   }
   cleanTokens(db);
   const token = uuidv4();
-  db.adminTokens.push({ token, createdAt: new Date().toISOString() });
+  db.adminTokens.push({ token, userId: adminUser ? adminUser.id : "", createdAt: new Date().toISOString() });
   saveDB(db);
-  res.json({ token });
+  res.json({ token, user: adminUser ? { id: adminUser.id, name: adminUser.name } : null });
 });
 
 // 组织成员登录（手机号 + 组织统一密码，默认与后台管理密码一致）
@@ -608,7 +738,7 @@ app.post("/api/user/login", (req, res) => {
   if (!/^1\d{10}$/.test(phone)) return res.status(400).json({ error: "请输入正确的手机号" });
   const u = db.users.find(x => x.phone === phone);
   if (!u) return res.status(404).json({ error: "该手机号尚未注册，请先用邀请码加入企业" });
-  if (password !== db.settings.adminPassword) return res.status(403).json({ error: "密码错误" });
+  if (password !== (db.settings.memberPassword || db.settings.adminPassword)) return res.status(403).json({ error: "密码错误" });
   res.json({
     user: {
       id: u.id, name: u.name, role: u.role, department: u.department,
@@ -626,14 +756,30 @@ app.post("/api/admin/logout", requireAdmin, (req, res) => {
 
 app.get("/api/admin/check", requireAdmin, (req, res) => res.json({ ok: true }));
 
+app.get("/api/admin/me", requireAdmin, (req, res) => {
+  const db = loadDB();
+  const u = adminActor(req, db);
+  if (!u) return res.status(404).json({ error: "未找到管理员账号" });
+  res.json({
+    id: u.id, name: u.name, role: u.role, department: u.department || "",
+    phone: u.phone || "", email: u.email || "", avatarColor: u.avatarColor || ""
+  });
+});
+
 app.post("/api/admin/password", requireAdmin, (req, res) => {
   const db = loadDB();
-  const { oldPassword, newPassword } = req.body || {};
-  if (oldPassword !== undefined && oldPassword !== db.settings.adminPassword) return res.status(403).json({ error: "原密码不正确" });
+  const { oldPassword, newPassword, target } = req.body || {};
   if (!newPassword || String(newPassword).length < 6) return res.status(400).json({ error: "新密码至少 6 位" });
+  // 员工统一登录密码与管理员登录密码相互独立，避免改管理密码把全体成员锁在门外
+  if (target === "member") {
+    db.settings.memberPassword = String(newPassword);
+    saveDB(db);
+    return res.json({ ok: true, target: "member" });
+  }
+  if (oldPassword !== undefined && oldPassword !== db.settings.adminPassword) return res.status(403).json({ error: "原密码不正确" });
   db.settings.adminPassword = String(newPassword);
   saveDB(db);
-  res.json({ ok: true });
+  res.json({ ok: true, target: "admin" });
 });
 
 app.get("/api/config", (req, res) => {
@@ -666,7 +812,7 @@ app.get("/api/config", (req, res) => {
 });
 
 function safeSettings(s) {
-  const { adminPassword, smtp, ...rest } = s;
+  const { adminPassword, memberPassword, smtp, ...rest } = s;
   return Object.assign({}, rest, { smtp: smtpPublic(smtp) });
 }
 
@@ -779,7 +925,7 @@ app.get("/api/stats", (req, res) => {
   const db = loadDB();
   const s = db.settings;
   const today = fmtDate(new Date());
-  const valid = db.bookings.filter(b => b.status !== "cancelled");
+  const valid = db.bookings.filter(b => isActiveBooking(b, s));
   const totalHours = valid.reduce((sum, b) => sum + durationHours(b.start, b.end), 0);
   const enriched = db.bookings.map(b => enrichBooking(b, s, hasAdmin(req) || isStaff(currentUser(req)), currentUser(req)));
   const todayBookings = enriched.filter(b => b.date === today);
@@ -794,13 +940,14 @@ app.get("/api/stats", (req, res) => {
       upcoming: enriched.filter(b => b.status === "upcoming").length,
       ongoing: enriched.filter(b => b.status === "ongoing").length,
       ended: enriched.filter(b => b.status === "ended").length,
-      cancelled: enriched.filter(b => b.status === "cancelled").length
+      cancelled: enriched.filter(b => b.status === "cancelled").length,
+      expired: enriched.filter(b => b.status === "expired").length
     },
     todayBookings,
     todoCount: enriched.filter(b => b.status === "pending").length,
     trend7: Array.from({ length: 7 }, (_, i) => {
       const d = addDays(today, i - 6);
-      return { date: d, count: enriched.filter(b => b.date === d && b.status !== "cancelled").length };
+      return { date: d, count: enriched.filter(b => b.date === d && b.status !== "cancelled" && b.status !== "expired").length };
     }),
     roomUsage: db.rooms.map(r => ({
       id: r.id, name: r.name,
@@ -824,7 +971,7 @@ app.get("/api/schedule", (req, res) => {
     start, end, days,
     timeStart: s.timeStart, timeEnd: s.timeEnd, slotMinutes: s.slotMinutes,
     rooms: db.rooms.map(publicRoom),
-    bookings: db.bookings.filter(b => inRange(b) && b.status !== "cancelled").map(b => enrichBooking(b, s, hasAdmin(req) || isStaff(currentUser(req)), currentUser(req))),
+    bookings: db.bookings.filter(b => inRange(b) && isActiveBooking(b, s)).map(b => enrichBooking(b, s, hasAdmin(req) || isStaff(currentUser(req)), currentUser(req))),
     locks: db.locks.filter(lockInRange)
   });
 });
@@ -930,7 +1077,7 @@ app.put("/api/users/me", (req, res) => {
   } else if (u.emailReminder === undefined) u.emailReminder = true;
   if (phone !== undefined) {
     const ph = String(phone).trim();
-    if (ph && ph !== u.phone) {
+    if (ph && !isMaskedPhone(ph, u.phone) && ph !== u.phone) {
       if (!/^1\d{10}$/.test(ph)) return res.status(400).json({ error: "请输入正确的 11 位手机号" });
       if (db.users.some(x => x.id !== u.id && x.phone === ph)) return res.status(400).json({ error: "该手机号已被其他成员使用" });
       u.phone = ph;
@@ -944,9 +1091,35 @@ app.put("/api/users/:id", requireAdmin, (req, res) => {
   const db = loadDB();
   const u = db.users.find(x => x.id === req.params.id);
   if (!u) return res.status(404).json({ error: "员工不存在" });
-  ["name", "phone", "email", "role", "department", "avatarColor"].forEach(k => {
-    if (req.body[k] !== undefined) u[k] = req.body[k];
-  });
+  const body = req.body || {};
+  if (body.name !== undefined) {
+    const nm = String(body.name).trim();
+    if (!nm) return res.status(400).json({ error: "请填写姓名" });
+    u.name = nm;
+  }
+  if (body.phone !== undefined) {
+    const ph = String(body.phone || "").trim();
+    // 空值或前端回填的脱敏手机号（如 138****8001）一律视为「不修改」，不覆盖真实号码
+    if (ph && !isMaskedPhone(ph, u.phone)) {
+      if (!/^1\d{10}$/.test(ph)) return res.status(400).json({ error: "请输入正确的 11 位手机号" });
+      if (db.users.some(x => x.id !== u.id && x.phone === ph)) return res.status(400).json({ error: "该手机号已被其他成员使用" });
+      u.phone = ph;
+    }
+  }
+  if (body.email !== undefined) {
+    const em = String(body.email || "").trim();
+    if (em && !EMAIL_RE.test(em)) return res.status(400).json({ error: "请输入正确的邮箱地址" });
+    u.email = em;
+  }
+  if (body.role !== undefined) {
+    const role = body.role === "admin" ? "admin" : "member";
+    if (u.role === "admin" && role !== "admin" && db.users.filter(x => x.role === "admin").length <= 1) {
+      return res.status(400).json({ error: "至少需要保留一名管理员" });
+    }
+    u.role = role;
+  }
+  if (body.department !== undefined) u.department = String(body.department || "").trim() || "未分组";
+  if (body.avatarColor !== undefined) u.avatarColor = body.avatarColor;
   saveDB(db);
   res.json(Object.assign({}, u, { phone: maskPhone(u.phone) }));
 });
@@ -1095,7 +1268,7 @@ function filterBookings(db, query, user, isAdmin) {
     list = list.filter(b => [b.title, b.booker, b.phone, b.roomName, b.note].some(v => String(v || "").toLowerCase().includes(kw)));
   }
   if (query.status) list = list.filter(b => bookingStatus(b, s) === query.status);
-  if (query.mine === "1" && user) list = list.filter(b => b.bookerId === user.id || b.booker === user.name);
+  if (query.mine === "1" && user) list = list.filter(b => b.bookerId === user.id);
   list.sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start));
   return list.map(b => enrichBooking(b, s, isAdmin, user));
 }
@@ -1143,36 +1316,39 @@ app.post("/api/bookings", (req, res) => {
   const guest = !user;
   const body = req.body || {};
   if (guest && !s.guestBooking) return res.status(403).json({ error: "请先登录后再预约会议室" });
-  let { date, roomId, title, booker, phone, note, repeatWeeks, repeatMode, repeatCount } = body;
+  // 登录用户由服务端确定预定人与联系电话，忽略前端传入值，防止冒名下单/掩码手机号入库；管理员代订可保留所填预定人
+  const actorIsAdmin = !guest && (hasAdmin(req) || isStaff(user));
+  const clientBooker = String(body.booker || "").trim();
+  const booker = guest ? clientBooker : (actorIsAdmin && clientBooker ? clientBooker : String(user.name || "").trim());
+  const clientPhone = String(body.phone || "").trim();
+  const phone = guest ? clientPhone : (actorIsAdmin && clientPhone && !isMaskedPhone(clientPhone, user.phone) ? clientPhone : String(user.phone || ""));
+  let { date, roomId, title, note, repeatWeeks, repeatMode, repeatCount } = body;
   let start = body.start, end = body.end;
   const slots = body.slots;
 
   if (!date || !roomId || !title || !booker) return res.status(400).json({ error: "会议室、日期、会议主题和" + (guest ? "姓名" : "预定人") + "必填" });
   if (guest) {
-    if (!String(booker).trim()) return res.status(400).json({ error: "请填写姓名" });
-    if (!/^1\d{10}$/.test(String(phone || "").trim())) return res.status(400).json({ error: "请填写正确的 11 位手机号" });
+    if (!booker) return res.status(400).json({ error: "请填写姓名" });
+    if (!/^1\d{10}$/.test(phone)) return res.status(400).json({ error: "请填写正确的 11 位手机号" });
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "日期格式不正确" });
+  if (!isValidDateStr(date)) return res.status(400).json({ error: "日期格式不正确" });
   const room = db.rooms.find(r => r.id === roomId);
   if (!room) return res.status(404).json({ error: "会议室不存在" });
 
   if ((!start || !end) && Array.isArray(slots) && slots.length) {
-    start = slots.slice().sort()[0].split("-")[0];
-    end = slots.slice().sort().slice(-1)[0].split("-")[1];
+    const sorted = slots.map(String).filter(x => /^\d{2}:\d{2}-\d{2}:\d{2}$/.test(x)).sort();
+    if (sorted.length) { start = sorted[0].split("-")[0]; end = sorted[sorted.length - 1].split("-")[1]; }
   }
-  if (!start || !end || timeToMin(end) <= timeToMin(start)) return res.status(400).json({ error: "请选择有效的时间段" });
-  if (timeToMin(start) < timeToMin(s.timeStart) || timeToMin(end) > timeToMin(s.timeEnd)) {
-    return res.status(400).json({ error: "预定时间需在 " + s.timeStart + " - " + s.timeEnd + " 之间" });
-  }
+  const timeErr = validateBookingTime(s, start, end);
+  if (timeErr) return res.status(400).json({ error: timeErr });
   const step = Number(s.slotMinutes) || 30;
-  if ((timeToMin(end) - timeToMin(start)) % step !== 0) {
-    return res.status(400).json({ error: "时间段需按 " + step + " 分钟为单位选择" });
-  }
+  const attErr = validateAttendees(body.attendees, room);
+  if (attErr) return res.status(400).json({ error: attErr });
+  const attendeesVal = parseAttendees(body.attendees);
 
   const today = fmtDate(new Date());
   const maxDate = addDays(today, Number(s.bookDaysAhead) - 1);
   if (date < today) return res.status(400).json({ error: "不能预定过去的日期" });
-  if (date > maxDate) return res.status(400).json({ error: "当前账号最多可预约未来 " + s.bookDaysAhead + " 天" });
 
   // 企业版周期预定：按天或按周重复，最多 60 次（兼容旧版 repeatWeeks 连续 N 周）
   const stepDays = repeatMode === "day" ? 1 : 7;
@@ -1184,23 +1360,17 @@ app.post("/api/bookings", (req, res) => {
   for (let w = 0; w < weeks; w++) {
     const weekDate = addDays(date, w * stepDays);
     if (weekDate > maxDate) { errors.push({ week: w + 1, date: weekDate, reason: "超出可预约天数" }); continue; }
-    const conflict = db.bookings.find(b =>
-      b.date === weekDate && b.roomId === roomId && b.status !== "cancelled" &&
-      timeToMin(start) < timeToMin(b.end) && timeToMin(end) > timeToMin(b.start)
-    );
+    const conflict = bookingConflict(db, { id: "", date: weekDate, roomId, start, end });
     const preLockUntil = weekDate === today ? nowMin() + (Number(s.preLockMinutes) || 0) : nowMin();
     if (weekDate === today && timeToMin(start) < preLockUntil && Number(s.preLockMinutes) > 0) {
       errors.push({ week: w + 1, date: weekDate, reason: "会议开始前 " + s.preLockMinutes + " 分钟已锁定" });
       continue;
     }
-    const lockConflict = db.locks.find(l =>
-      (l.daily || l.date === weekDate) && l.roomId === roomId &&
-      timeToMin(start) < timeToMin(l.end) && timeToMin(end) > timeToMin(l.start)
-    );
-    if (conflict || lockConflict) {
+    const lockConflictItem = lockConflict(db, roomId, weekDate, start, end);
+    if (conflict || lockConflictItem) {
       errors.push({ week: w + 1, date: weekDate, conflicts: conflict
         ? [{ start: conflict.start, end: conflict.end, booker: conflict.booker }]
-        : [{ start: lockConflict.start, end: lockConflict.end, booker: "锁定时段" }] });
+        : [{ start: lockConflictItem.start, end: lockConflictItem.end, booker: "锁定时段" }] });
       continue;
     }
     const b = {
@@ -1208,9 +1378,9 @@ app.post("/api/bookings", (req, res) => {
       repeatIndex: w + 1, repeatTotal: weeks,
       date: weekDate, roomId, roomName: room.name,
       start, end, slots: generateSlots(start, end, step),
-      title: String(title).trim(), booker: String(booker).trim(),
-      bookerId: user ? user.id : "", guest: guest, phone: String(phone || (user && user.phone) || "").trim(),
-      attendees: body.attendees != null ? parseInt(body.attendees) : null,
+      title: String(title).trim(), booker, bookerId: user ? user.id : "",
+      guest: guest, phone,
+      attendees: attendeesVal,
       note: String(note || "").trim(),
       status: needApproval ? "pending" : "confirmed",
       approver1: needApproval ? (s.approver1 || "") : "",
@@ -1236,40 +1406,61 @@ app.put("/api/bookings/:id", (req, res) => {
   const s = db.settings;
   const b = db.bookings.find(x => x.id === req.params.id);
   if (!b) return res.status(404).json({ error: "预定不存在" });
-  const actor = currentUser(req);
-  if (!actor && !hasAdmin(req)) return res.status(401).json({ error: "请先登录" });
-  if (actor && !hasAdmin(req) && actor.role !== "admin" && b.bookerId !== actor.id) return res.status(403).json({ error: "无权修改他人的预定" });
+  const actor = requestActor(req);
+  const admin = hasAdmin(req) || isStaff(actor);
+  if (!actor && !admin) return res.status(401).json({ error: "请先登录" });
+  if (!admin && (!actor || b.bookerId !== actor.id)) return res.status(403).json({ error: "无权修改他人的预定" });
   const { title, note, phone, attendees, start, end, date } = req.body || {};
-  const nStart = start || b.start, nEnd = end || b.end, nDate = date || b.date;
-  if (timeToMin(nEnd) <= timeToMin(nStart)) return res.status(400).json({ error: "结束时间必须晚于开始时间" });
-  const conflict = db.bookings.find(x =>
-    x.id !== b.id && x.date === nDate && x.roomId === b.roomId && x.status !== "cancelled" &&
-    timeToMin(nStart) < timeToMin(x.end) && timeToMin(nEnd) > timeToMin(x.start)
-  );
-  if (conflict) return res.status(409).json({ error: "该时段已被预约" });
-  if (date !== undefined) b.date = date;
-  if (start !== undefined) b.start = start;
-  if (end !== undefined) b.end = end;
-  if (start !== undefined || end !== undefined) b.slots = generateSlots(b.start, b.end, Number(s.slotMinutes) || 30);
-  if (date !== undefined || start !== undefined || end !== undefined) b.remindedAt = "";
-  if (title !== undefined) b.title = String(title).trim();
+  const nDate = date !== undefined ? String(date) : b.date;
+  const nStart = start !== undefined ? String(start) : b.start;
+  const nEnd = end !== undefined ? String(end) : b.end;
+  const slotChanged = nDate !== b.date || nStart !== b.start || nEnd !== b.end;
+  // 改期与新建共用同一套校验：日期格式/过去日期/可约天数/开放时段/粒度/锁定时间/冲突/锁定时段
+  if (slotChanged) {
+    const err = validateBookingSlot(db, { roomId: b.roomId, date: nDate, start: nStart, end: nEnd, excludeId: b.id });
+    if (err) return res.status(err.status).json({ error: err.error });
+  }
+  const attErr = validateAttendees(attendees, db.rooms.find(r => r.id === b.roomId));
+  if (attErr) return res.status(400).json({ error: attErr });
+  let nTitle;
+  if (title !== undefined) {
+    nTitle = String(title).trim();
+    if (!nTitle) return res.status(400).json({ error: "会议主题不能为空" });
+  }
+  if (slotChanged) {
+    b.date = nDate; b.start = nStart; b.end = nEnd;
+    b.slots = generateSlots(b.start, b.end, Number(s.slotMinutes) || 30);
+    b.remindedAt = "";
+  }
+  if (nTitle !== undefined) b.title = nTitle;
   if (note !== undefined) b.note = String(note).trim();
-  if (phone !== undefined) b.phone = String(phone).trim();
-  if (attendees !== undefined) b.attendees = attendees ? parseInt(attendees) : null;
+  if (phone !== undefined) {
+    const ph = String(phone).trim();
+    if (ph && !isMaskedPhone(ph, b.phone)) b.phone = ph;
+  }
+  if (attendees !== undefined) b.attendees = parseAttendees(attendees);
   saveDB(db);
-  res.json(enrichBooking(b, s, true, currentUser(req)));
+  res.json(enrichBooking(b, s, true, actor));
 });
 
 function bookingConflict(db, b) {
   return db.bookings.find(x =>
-    x.id !== b.id && x.date === b.date && x.roomId === b.roomId && x.status !== "cancelled" &&
+    x.id !== b.id && x.date === b.date && x.roomId === b.roomId && isActiveBooking(x, db.settings) &&
     timeToMin(b.start) < timeToMin(x.end) && timeToMin(b.end) > timeToMin(x.start)
+  );
+}
+
+function lockConflict(db, roomId, date, start, end) {
+  return db.locks.find(l =>
+    (l.daily || l.date === date) && l.roomId === roomId &&
+    timeToMin(start) < timeToMin(l.end) && timeToMin(end) > timeToMin(l.start)
   );
 }
 
 // 审批一步：根据审核模式（一级/两级）推进或结束审批
 function applyApproval(db, b, action, reason) {
   if (b.status !== "pending") return { ok: false, error: "仅待审核的预约可以审批" };
+  if (bookingStatus(b, db.settings) === "expired") return { ok: false, error: "该预约已过期，无法审批" };
   if (action === "reject") {
     b.status = "cancelled";
     b.rejectReason = String(reason || "").trim() || "管理员拒绝";
@@ -1327,8 +1518,10 @@ app.post("/api/bookings/approve-batch", requireAdmin, (req, res) => {
   res.json({ ok: true, succeeded: succeeded.length, failed, succeededItems: succeeded });
 });
 
-function cancelOne(b, reason, by) {
-  if (b.status === "cancelled" || b.status === "ended") return false;
+function cancelOne(b, reason, by, settings) {
+  // 以实时状态为准（库中只存 confirmed/pending/cancelled，没有 ended/ongoing）
+  const status = bookingStatus(b, settings || {});
+  if (status !== "pending" && status !== "upcoming") return false;
   b.status = "cancelled";
   b.cancelledAt = new Date().toISOString();
   if (reason) b.cancelReason = String(reason).trim();
@@ -1340,11 +1533,13 @@ app.delete("/api/bookings/:id", (req, res) => {
   const db = loadDB();
   const b = db.bookings.find(x => x.id === req.params.id);
   if (!b) return res.status(404).json({ error: "预定不存在" });
-  const actor = currentUser(req);
+  const actor = requestActor(req);
   const admin = hasAdmin(req) || isStaff(actor);
   if (!actor && !admin) return res.status(401).json({ error: "请先登录" });
   if (!admin && b.bookerId !== actor.id) return res.status(403).json({ error: "无权取消他人的预定" });
-  cancelOne(b, req.query.reason || (req.body && req.body.reason), "");
+  if (!cancelOne(b, req.query.reason || (req.body && req.body.reason), "", db.settings)) {
+    return res.status(409).json({ error: "该预约已结束、进行中或已取消，无法取消" });
+  }
   saveDB(db);
   res.json({ ok: true });
   setImmediate(() => notifyCancelled(db, [b], admin ? "管理员" : (actor ? actor.name : "")));
@@ -1352,6 +1547,9 @@ app.delete("/api/bookings/:id", (req, res) => {
 
 app.post("/api/bookings/cancel-batch", (req, res) => {
   const db = loadDB();
+  const actor = requestActor(req);
+  const admin = hasAdmin(req) || isStaff(actor);
+  if (!actor && !admin) return res.status(401).json({ error: "请先登录" });
   const ids = new Set((req.body && req.body.ids) || []);
   const reason = (req.body && req.body.reason) || "";
   if (!ids.size) return res.status(400).json({ error: "请指定要取消的预定" });
@@ -1360,13 +1558,16 @@ app.post("/api/bookings/cancel-batch", (req, res) => {
   let count = 0;
   ids.forEach(id => {
     const b = db.bookings.find(x => x.id === id);
-    if (!b || !cancelOne(b, reason, "管理员取消")) { failed.push({ id, roomName: b ? b.roomName : "", title: b ? b.title : "", error: b ? "该预约当前不可取消" : "预约不存在" }); return; }
+    if (!b) { failed.push({ id, roomName: "", title: "", error: "预约不存在" }); return; }
+    // 普通成员只能批量取消自己的预约；管理员可取消全部
+    if (!admin && b.bookerId !== actor.id) { failed.push({ id, roomName: b.roomName, title: b.title, error: "无权取消他人的预定" }); return; }
+    if (!cancelOne(b, reason, admin ? "管理员取消" : (actor.name + "取消"), db.settings)) { failed.push({ id, roomName: b.roomName, title: b.title, error: "该预约当前不可取消" }); return; }
     count++;
     cancelled.push(b);
   });
-  saveDB(db);
+  if (count) saveDB(db);
   res.json({ ok: true, cancelled: count, failed });
-  if (cancelled.length) setImmediate(() => notifyCancelled(db, cancelled, "管理员"));
+  if (cancelled.length) setImmediate(() => notifyCancelled(db, cancelled, admin ? "管理员" : actor.name));
 });
 
 // ---------- Items (物品管理) ----------
@@ -1400,9 +1601,67 @@ app.put("/api/items/:id", requireAdmin, (req, res) => {
 });
 app.delete("/api/items/:id", requireAdmin, (req, res) => {
   const db = loadDB();
+  if ((db.borrows || []).some(r => r.itemId === req.params.id && r.status === "borrowed")) {
+    return res.status(400).json({ error: "该物品有未归还的借用记录，暂不能删除" });
+  }
   db.items = db.items.filter(i => i.id !== req.params.id);
   saveDB(db);
   res.json({ ok: true });
+});
+
+// ---------- Borrows (物品借用) ----------
+app.get("/api/borrows", (req, res) => {
+  const db = loadDB();
+  const actor = explicitUser(req, db);
+  if (!actor) return res.status(401).json({ error: "请先登录" });
+  const scope = req.query.scope === "all" ? "all" : "mine";
+  if (scope === "all" && actor.role !== "admin" && !adminTokenValid(req, db)) {
+    return res.status(403).json({ error: "无权查看全部借用记录" });
+  }
+  const list = scope === "all" ? db.borrows : db.borrows.filter(r => r.borrowerId === actor.id);
+  res.json(list.slice().sort((a, b) => String(b.borrowedAt || "").localeCompare(String(a.borrowedAt || ""))));
+});
+
+app.post("/api/borrows", (req, res) => {
+  const db = loadDB();
+  const actor = explicitUser(req, db);
+  if (!actor) return res.status(401).json({ error: "请先登录" });
+  const body = req.body || {};
+  const item = db.items.find(i => i.id === body.itemId);
+  if (!item) return res.status(404).json({ error: "物品不存在" });
+  const quantity = body.quantity === undefined ? 1 : parseInt(body.quantity);
+  if (!Number.isFinite(quantity) || quantity < 1) return res.status(400).json({ error: "借用数量不正确" });
+  const active = db.borrows.find(r => r.itemId === item.id && r.borrowerId === actor.id && r.status === "borrowed");
+  if (active) return res.status(400).json({ error: "您已借用该物品，请归还后再借" });
+  const stock = Number(item.quantity) || 0;
+  if (stock <= 0) return res.status(400).json({ error: "库存不足，该物品已借完" });
+  if (quantity > stock) return res.status(400).json({ error: "库存不足，当前可借 " + stock + " 件" });
+  item.quantity = stock - quantity;
+  const rec = {
+    id: uid("br"), itemId: item.id, itemName: item.name, category: item.category || "",
+    borrowerId: actor.id, borrowerName: actor.name, quantity,
+    status: "borrowed", borrowedAt: new Date().toISOString(), returnedAt: ""
+  };
+  db.borrows.push(rec);
+  saveDB(db);
+  res.json({ ok: true, borrow: rec, item });
+});
+
+app.post("/api/borrows/:id/return", (req, res) => {
+  const db = loadDB();
+  const actor = explicitUser(req, db);
+  if (!actor) return res.status(401).json({ error: "请先登录" });
+  const rec = db.borrows.find(r => r.id === req.params.id);
+  if (!rec) return res.status(404).json({ error: "借用记录不存在" });
+  if (rec.status !== "borrowed") return res.status(400).json({ error: "该借用记录已归还" });
+  if (rec.borrowerId !== actor.id && actor.role !== "admin") return res.status(403).json({ error: "无权归还他人的借用物品" });
+  rec.status = "returned";
+  rec.returnedAt = new Date().toISOString();
+  rec.returnedBy = actor.name;
+  const item = db.items.find(i => i.id === rec.itemId);
+  if (item) item.quantity = (Number(item.quantity) || 0) + (Number(rec.quantity) || 1);
+  saveDB(db);
+  res.json({ ok: true, borrow: rec, item: item || null });
 });
 
 // ---------- Carousel (首页轮播图 · 企业版最多 5 张，支持拖动排序) ----------
@@ -1468,18 +1727,23 @@ app.post("/api/departments", requireAdmin, (req, res) => {
 });
 app.delete("/api/departments/:id", requireAdmin, (req, res) => {
   const db = loadDB();
+  const dep = db.departments.find(d => d.id === req.params.id);
+  if (!dep) return res.status(404).json({ error: "部门不存在" });
+  // 删除部门时将成员迁至「未分组」，避免留下指向已删部门的孤儿成员
+  const members = db.users.filter(u => u.department === dep.name);
+  members.forEach(u => { u.department = "未分组"; });
   db.departments = db.departments.filter(d => d.id !== req.params.id);
   saveDB(db);
-  res.json({ ok: true });
+  res.json({ ok: true, movedMembers: members.length });
 });
 
-// ---------- Post-meeting feedback ----------
-app.get("/api/feedbacks", (req, res) => {
+// ---------- Feedback (意见反馈 / 会后使用反馈) ----------
+app.get("/api/feedbacks", requireAdmin, (req, res) => {
   const db = loadDB();
   const bookings = new Map(db.bookings.map(b => [b.id, b]));
   res.json(db.feedbacks.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(f => {
     const b = bookings.get(f.bookingId);
-    return Object.assign({ status: "待处理" }, f, {
+    return Object.assign({ status: "待处理", kind: f.kind || (f.bookingId ? "booking" : "general") }, f, {
       roomName: b ? b.roomName : "", date: b ? b.date : "", start: b ? b.start : "", end: b ? b.end : "",
       bookingTitle: b ? b.title : ""
     });
@@ -1487,15 +1751,26 @@ app.get("/api/feedbacks", (req, res) => {
 });
 app.post("/api/feedbacks", (req, res) => {
   const db = loadDB();
+  const actor = explicitUser(req, db);
+  if (!actor) return res.status(401).json({ error: "请先登录" });
   const { bookingId, rating, content, photo } = req.body || {};
-  if (!bookingId || !content) return res.status(400).json({ error: "请填写反馈内容" });
-  const booking = db.bookings.find(b => b.id === bookingId);
+  const text = String(content == null ? "" : content).trim();
+  if (!text) return res.status(400).json({ error: "请填写反馈内容" });
+  if (text.length > 1000) return res.status(400).json({ error: "反馈内容不能超过 1000 字" });
+  let booking = null;
+  if (bookingId) {
+    booking = db.bookings.find(b => b.id === bookingId);
+    if (!booking) return res.status(404).json({ error: "预约不存在" });
+    if (actor.role !== "admin" && booking.bookerId !== actor.id) return res.status(403).json({ error: "只能对自己预约的会议提交反馈" });
+  }
+  const rawRating = parseInt(rating);
+  const rate = booking ? (Number.isFinite(rawRating) ? Math.min(5, Math.max(1, rawRating)) : 5) : 0;
   const fb = {
-    id: uid("f"), bookingId, rating: parseInt(rating) || 5,
-    content: String(content).trim(), photo: photo || "",
+    id: uid("f"), kind: booking ? "booking" : "general", bookingId: booking ? booking.id : "",
+    rating: rate, content: text, photo: typeof photo === "string" ? photo.trim().slice(0, 500) : "",
     roomName: booking ? booking.roomName : "", date: booking ? booking.date : "",
-    author: currentUser(req) ? currentUser(req).name : "",
-    status: "待处理",
+    authorId: actor.id, author: actor.name,
+    status: "待处理", reply: "",
     createdAt: new Date().toISOString()
   };
   db.feedbacks.push(fb);
@@ -1507,7 +1782,11 @@ app.put("/api/feedbacks/:id", requireAdmin, (req, res) => {
   const fb = db.feedbacks.find(x => x.id === req.params.id);
   if (!fb) return res.status(404).json({ error: "反馈不存在" });
   if (req.body.status !== undefined) fb.status = req.body.status === "已处理" ? "已处理" : "待处理";
-  if (req.body.reply !== undefined) fb.reply = String(req.body.reply || "").trim();
+  if (req.body.reply !== undefined) {
+    const reply = String(req.body.reply || "").trim();
+    if (reply.length > 500) return res.status(400).json({ error: "处理备注不能超过 500 字" });
+    fb.reply = reply;
+  }
   fb.handledAt = fb.status === "已处理" ? new Date().toISOString() : "";
   saveDB(db);
   res.json(fb);

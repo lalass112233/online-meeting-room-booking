@@ -3,7 +3,7 @@ const $ = s => document.querySelector(s);
 const h = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = n => String(n).padStart(2, "0");
 const WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-const STATUS = [["all", "全部"], ["pending", "待审核"], ["upcoming", "未开始"], ["ongoing", "进行中"], ["ended", "已结束"], ["cancelled", "已取消"]];
+const STATUS = [["all", "全部"], ["pending", "待审核"], ["upcoming", "未开始"], ["ongoing", "进行中"], ["ended", "已结束"], ["expired", "已过期"], ["cancelled", "已取消"]];
 const MENU = [
   { id: "home", icon: "home", label: "首页" },
   { id: "overview", icon: "overview", label: "会议总览" },
@@ -17,7 +17,7 @@ const MENU = [
     ["contacts", "users", "企业通讯录"], ["emailReminder", "mail", "邮件提醒"]
   ]},
   { id: "organization", icon: "settings", label: "企业设置", children: [
-    ["membership", "star", "会员设置"], ["banner", "image", "轮播图设置"]
+    ["membership", "star", "会员设置"], ["feedbacks", "chat", "意见反馈"], ["banner", "image", "轮播图设置"]
   ]},
   { id: "profile", icon: "user", label: "个人中心" }
 ];
@@ -25,7 +25,7 @@ const TITLES = {
   home: "首页", overview: "会议总览", area: "会议室列表", areaDetail: "会议室详情",
   reservation: "预定记录", reservationDetail: "预约详情", myItems: "我的物品", allItems: "全部物品",
   stockAlerts: "库存预警中心", contacts: "企业通讯录", emailReminder: "邮件提醒",
-  membership: "会员设置", banner: "轮播图设置", profile: "个人中心"
+  membership: "会员设置", feedbacks: "意见反馈", banner: "轮播图设置", profile: "个人中心"
 };
 const APPROVAL_MODES = [["none", "无需审核"], ["one", "一级审核"], ["two", "两级审核"]];
 function approvalModeLabel(s) {
@@ -107,13 +107,21 @@ const ic = (name, sz) => `<svg class="ic" viewBox="0 0 24 24" width="${sz || 13}
 const state = {
   token: localStorage.getItem("admin_token") || sessionStorage.getItem("admin_token") || "",
   page: "home", openGroups: { space: true, equipment: false, auth: false, organization: true },
-  config: null, rooms: [], bookings: [], stats: null, items: [], carousel: [], users: [], settings: null, locks: [], departments: [], feedbacks: [],
+  config: null, rooms: [], bookings: [], stats: null, items: [], borrows: [], carousel: [], users: [], settings: null, locks: [], departments: [], feedbacks: [],
   weekStart: todayStr(), weekRoom: "", multiRoom: "", overviewTab: "single", dayDate: todayStr(),
   areaDetailId: "", areaDetailTab: "schedule", areaDetailStart: todayStr(),
-  areaFilter: { tab: "all", from: "", to: "", keyword: "" }, areaPage: 1, areaPageSize: 10, areaSort: "default",
+  areaFilter: { tab: "all", from: "", to: "", keyword: "" }, areaPage: 1, areaPageSize: 10, areaSort: "default", roomPage: 1,
   recordScope: "all", recordTab: "all", recordFilter: { roomId: "", from: "", to: "", keyword: "" },
+  recordPage: 1, recordPageSize: 10, feedbackTab: "all", adminMe: null,
   bookingDetailId: "", selected: new Set(), schedule: null
 };
+
+// 当前登录管理员（由 /api/admin/me 返回，避免写死默认管理员）
+function currentAdmin() {
+  return state.adminMe || (state.users || []).find(u => u.role === "admin") || {};
+}
+// 仍生效的预约：排除已取消与过期未审核
+function activeBooking(b) { return !!(b && b.status !== "cancelled" && b.status !== "expired"); }
 
 /* ---------- 站点品牌（后台可配置） ---------- */
 const DEFAULT_SITE_NAME = "在线会议室预定系统";
@@ -241,17 +249,17 @@ async function enterApp() {
 }
 async function loadData() {
   try {
-    const [cfg, rooms, bookings, stats, items, carousel, users, settings, locks, departments, feedbacks] = await Promise.all([
+    const [cfg, rooms, bookings, stats, items, borrows, carousel, users, settings, locks, departments, feedbacks, adminMe] = await Promise.all([
       api("/api/config"), api("/api/rooms"), api("/api/bookings"), api("/api/stats"),
-      api("/api/items"), api("/api/carousel"), api("/api/users"), api("/api/settings"), api("/api/locks"),
-      api("/api/departments"), api("/api/feedbacks")
+      api("/api/items"), api("/api/borrows?scope=all"), api("/api/carousel"), api("/api/users"), api("/api/settings"), api("/api/locks"),
+      api("/api/departments"), api("/api/feedbacks"), api("/api/admin/me")
     ]);
-    Object.assign(state, { config: cfg, rooms, bookings, stats, items, carousel, users, settings, locks, departments, feedbacks });
+    Object.assign(state, { config: cfg, rooms, bookings, stats, items, borrows, carousel, users, settings, locks, departments, feedbacks, adminMe });
     applyBrand(cfg.site);
     if (!state.weekRoom && rooms.length) state.weekRoom = rooms[0].id;
     if (!state.areaDetailId && rooms.length) state.areaDetailId = rooms[0].id;
     $("#orgName").textContent = settings.orgName;
-    const me = users.find(u => u.id === "u1") || users.find(u => u.role === "admin") || {};
+    const me = adminMe || users.find(u => u.role === "admin") || {};
     if ($("#userNameTop")) $("#userNameTop").textContent = me.name || "管理员";
     if ($("#userAva")) $("#userAva").textContent = (me.name || "管").slice(0, 1);
     render();
@@ -322,8 +330,8 @@ function toggleUserMenu(ev) {
   const willShow = !menu.classList.contains("show");
   closeMenus();
   if (!willShow) return;
-  const u = state.users.find(x => x.id === "u1") || state.users.find(x => x.role === "admin") || {};
-  const name = u.name || "张明";
+  const u = currentAdmin();
+  const name = u.name || "管理员";
   menu.innerHTML = `
     <div class="dd-head"><span class="dd-ava">${h(name.slice(0, 1))}</span><div><b>${h(name)}</b><div class="dd-sub">管理员 · ${h((state.settings || {}).orgName || "")}</div></div></div>
     <div class="dd-divider"></div>
@@ -406,7 +414,7 @@ function render() {
     reservation: viewReservationList, reservationDetail: viewReservationDetail,
     myItems: () => viewItems("my"), allItems: () => viewItems("all"), stockAlerts: () => viewItems("alerts"),
     contacts: viewContacts, emailReminder: viewEmailReminder,
-    membership: viewMembership, banner: viewBanner,
+    membership: viewMembership, feedbacks: viewFeedbacks, banner: viewBanner,
     profile: viewProfile
   };
   $("#page").innerHTML = (map[state.page] || viewHome)();
@@ -422,7 +430,7 @@ function viewHome() {
   const pts = trend.map((x, i) => [pl + i * ((W - pl - pr) / 6), pt + (1 - x.count / maxV) * (H - pt - pb)]);
   const path = pts.map((p, i) => (i ? "L" : "M") + p[0] + "," + p[1]).join(" ");
   const area = path + ` L${pts[pts.length - 1][0]},${H - pb} L${pts[0][0]},${H - pb} Z`;
-  const todayList = state.bookings.filter(b => b.date === today && b.status !== "cancelled").sort((a, b) => a.start.localeCompare(b.start));
+  const todayList = state.bookings.filter(b => b.date === today && activeBooking(b)).sort((a, b) => a.start.localeCompare(b.start));
   const kpis = [
     ["users", st.employeeCount || 0, "员工人数", "当前组织成员", "bg-teal"],
     ["building", state.rooms.length, "会议室数量", "已配置会议室", "bg-blue"],
@@ -550,7 +558,7 @@ function shiftDay(n) { state.dayDate = addDays(state.dayDate, n); render(); }
 function weekSingleGrid(days, s) {
   const start = toMin(s.timeStart), end = toMin(s.timeEnd), step = s.slotMinutes || 30;
   const rows = []; for (let m = start; m < end; m += step) rows.push(m);
-  const bs = state.bookings.filter(b => b.status !== "cancelled" && days.includes(b.date) && (!state.weekRoom || b.roomId === state.weekRoom));
+  const bs = state.bookings.filter(b => activeBooking(b) && days.includes(b.date) && (!state.weekRoom || b.roomId === state.weekRoom));
   const ls = state.locks.filter(l => days.includes(l.date) && (!state.weekRoom || l.roomId === state.weekRoom));
   const today = todayStr();
   const span = end - start;
@@ -575,7 +583,7 @@ function weekSingleGrid(days, s) {
 }
 
 function weekMultiGrid(days, s) {
-  const bs = state.bookings.filter(b => b.status !== "cancelled" && days.includes(b.date) && (!state.multiRoom || b.roomId === state.multiRoom));
+  const bs = state.bookings.filter(b => activeBooking(b) && days.includes(b.date) && (!state.multiRoom || b.roomId === state.multiRoom));
   const periods = [["上午", "08:00-12:00", 480, 720], ["下午", "12:00-19:00", 720, 1140]];
   return `<div class="card">
     <div class="card-hd"><h2>一周会议安排 <span class="sub">共 ${bs.length} 场</span></h2></div>
@@ -596,7 +604,7 @@ function dayGrid(s) {
   const d = state.dayDate, today = todayStr(), now = nowMin();
   const openA = toMin(s.timeStart), openB = toMin(s.timeEnd), span = Math.max(60, openB - openA);
   const hours = []; for (let m = openA; m < openB; m += 60) hours.push(m);
-  const bs = state.bookings.filter(b => b.date === d && b.status !== "cancelled");
+  const bs = state.bookings.filter(b => b.date === d && activeBooking(b));
   const ls = state.locks.filter(l => l.daily || l.date === d);
   const pct = v => Math.max(0, Math.min(100, ((v - openA) / span) * 100));
   const nowPct = (now - openA) / span;
@@ -636,7 +644,7 @@ function dayGrid(s) {
 }
 
 function overviewByRoom(date) {
-  const bs = state.bookings.filter(b => b.date === date && b.status !== "cancelled");
+  const bs = state.bookings.filter(b => b.date === date && activeBooking(b));
   return `<div class="room-grid">${state.rooms.map(r => {
     const list = bs.filter(b => b.roomId === r.id);
     return `<div class="room-tile" style="cursor:default"><div class="body">
@@ -654,10 +662,17 @@ function viewAreaList() {
   if (sort === "capacity") rooms.sort((a, b) => b.r.capacity - a.r.capacity || a.i - b.i);
   else if (sort === "name") rooms.sort((a, b) => String(a.r.name).localeCompare(String(b.r.name), "zh"));
   const isDefault = sort === "default";
+  const pageSize = 9;
+  const pages = Math.max(1, Math.ceil(rooms.length / pageSize));
+  const curPage = Math.min(Math.max(1, state.roomPage || 1), pages);
+  state.roomPage = curPage;
+  const pageRooms = rooms.slice((curPage - 1) * pageSize, curPage * pageSize);
+  let roomNums = "";
+  for (let i = 1; i <= pages; i++) roomNums += `<button class="pg-btn ${i === curPage ? "cur" : ""}" onclick="setRoomPage(${i})">${i}</button>`;
   return `<div class="page-hd">
     <div><h1>会议室预定 <span class="muted" style="font-weight:400">/ 会议室列表</span></h1></div>
     <div class="hd-right">
-      <select class="select" style="height:32px" aria-label="排序方式" onchange="state.areaSort=this.value;render()">
+      <select class="select" style="height:32px" aria-label="排序方式" onchange="state.areaSort=this.value;state.roomPage=1;render()">
         <option value="default" ${sort === "default" ? "selected" : ""}>默认顺序</option>
         <option value="capacity" ${sort === "capacity" ? "selected" : ""}>按容纳人数</option>
         <option value="name" ${sort === "name" ? "selected" : ""}>按名称</option>
@@ -666,12 +681,15 @@ function viewAreaList() {
     </div>
   </div>
   <div class="filter-tabs" style="margin-bottom:12px"><button class="filter-tab active">会议室</button></div>
-  <div class="room-grid">${rooms.map(({ r, i }) => `<div class="room-tile" tabindex="0" role="button" aria-label="查看 ${h(r.name)} 详情" onclick="go('areaDetail',{roomId:'${r.id}'})" onkeydown="if(event.key==='Enter'){go('areaDetail',{roomId:'${r.id}'})}">
+  <div class="room-grid">${pageRooms.map(({ r, i }) => `<div class="room-tile" tabindex="0" role="button" aria-label="查看 ${h(r.name)} 详情" onclick="go('areaDetail',{roomId:'${r.id}'})" onkeydown="if(event.key==='Enter'){go('areaDetail',{roomId:'${r.id}'})}">
     <div class="cover">${r.cover ? `<img src="/uploads/${h(r.cover)}" alt="${h(r.name)}">` : `<div class="ph">${ic("building", 40)}</div>`}<div class="cover-mask"><span class="mask-btn">查看详情</span></div></div>
     <div class="body"><div class="row-between"><div><h3>${h(r.name)}</h3><div class="cap" style="display:flex;align-items:center;gap:5px">${ic("users", 13)} ${r.capacity}人</div></div>${isDefault ? `<div class="flex tile-acts"><button class="btn btn-ghost btn-sm" title="上移" ${i === 0 ? "disabled" : ""} onclick="event.stopPropagation();moveRoom(${i},-1)">↑</button><button class="btn btn-ghost btn-sm" title="下移" ${i === state.rooms.length - 1 ? "disabled" : ""} onclick="event.stopPropagation();moveRoom(${i},1)">↓</button></div>` : ""}</div></div>
   </div>`).join("")}</div>
-  <div class="pager">共 ${state.rooms.length} 条 <span class="pg-btn cur">1</span> <span class="muted">9 / 页</span></div>`;
+  <div class="pager area-pager"><span>共 ${state.rooms.length} 间会议室</span>
+    <button class="pg-btn" ${curPage <= 1 ? "disabled" : ""} onclick="setRoomPage(${curPage - 1})" aria-label="上一页">‹</button>${roomNums}<button class="pg-btn" ${curPage >= pages ? "disabled" : ""} onclick="setRoomPage(${curPage + 1})" aria-label="下一页">›</button>
+    <span class="muted">${pageSize} / 页</span></div>`;
 }
+function setRoomPage(p) { state.roomPage = p; render(); }
 
 /* ---------- 会议室详情 ---------- */
 function viewAreaDetail() {
@@ -679,12 +697,12 @@ function viewAreaDetail() {
   if (!r) return `<div class="empty">暂无会议室</div>`;
   const s = state.settings;
   const today = todayStr(), now = nowMin();
-  const count = state.bookings.filter(b => b.roomId === r.id && b.status !== "cancelled").length;
-  const busy = state.bookings.some(b => b.roomId === r.id && b.date === today && b.status !== "cancelled" && toMin(b.start) <= now && now < toMin(b.end));
+  const count = state.bookings.filter(b => b.roomId === r.id && activeBooking(b)).length;
+  const busy = state.bookings.some(b => b.roomId === r.id && b.date === today && activeBooking(b) && toMin(b.start) <= now && now < toMin(b.end));
   const days = Array.from({ length: 7 }, (_, i) => addDays(state.areaDetailStart, i));
   const start = toMin(s.timeStart), end = toMin(s.timeEnd), step = s.slotMinutes || 30;
   const cols = []; for (let m = start; m < end; m += step) cols.push(m);
-  const bs = state.bookings.filter(b => b.roomId === r.id && b.status !== "cancelled" && days.includes(b.date));
+  const bs = state.bookings.filter(b => b.roomId === r.id && activeBooking(b) && days.includes(b.date));
   const ls = state.locks.filter(l => l.roomId === r.id && (l.daily || days.includes(l.date)));
   return `
     <div class="row-between" style="margin-bottom:12px;flex-wrap:wrap;gap:10px">
@@ -891,42 +909,36 @@ function areaBookingList(r) {
 }
 
 /* ---------- 预定记录 ---------- */
-function viewReservationList() {
+function reservationFilteredList() {
   const f = state.recordFilter;
   let list = state.bookings.slice();
-  if (state.recordScope === "mine") list = list.filter(b => b.booker === "张明" || b.bookerId === "u1");
+  if (state.recordScope === "mine") {
+    const me = currentAdmin();
+    list = list.filter(b => me.id && (b.bookerId ? b.bookerId === me.id : (!b.bookerId && b.booker === me.name)));
+  }
   if (state.recordTab !== "all") list = list.filter(b => b.status === state.recordTab);
   if (f.roomId) list = list.filter(b => b.roomId === f.roomId);
   if (f.from) list = list.filter(b => b.date >= f.from);
   if (f.to) list = list.filter(b => b.date <= f.to);
   if (f.keyword) { const k = f.keyword.toLowerCase(); list = list.filter(b => [b.title, b.booker, b.phone].some(x => String(x || "").toLowerCase().includes(k))); }
-  const counts = state.stats ? state.stats.statusCounts : {};
+  list.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || String(b.date + b.start).localeCompare(String(a.date + a.start)));
+  return list;
+}
+function reservationResultsHtml() {
+  const list = reservationFilteredList();
   state._visibleIds = list.map(b => b.id);
-  const selectedPending = state.bookings.filter(b => state.selected.has(b.id) && b.status === "pending").length;
-  return `
-    <div class="page-hd"><div><h1>会议室预定 <span class="muted" style="font-weight:400">/ 预定记录</span></h1></div></div>
-    <div class="filter-tabs" style="margin-bottom:12px">
-      <button class="filter-tab ${state.recordScope === "mine" ? "active" : ""}" onclick="state.recordScope='mine';render()">我的申请</button>
-      <button class="filter-tab ${state.recordScope === "all" ? "active" : ""}" onclick="state.recordScope='all';render()">全部申请</button>
-    </div>
-    <div class="pill-tabs" style="margin-bottom:10px">${STATUS.map(([k, l]) => `<button class="pill-tab ${state.recordTab === k ? "active" : ""}" onclick="state.recordTab='${k}';state.selected.clear();render()">${l}<b>${counts[k] || 0}</b></button>`).join("")}</div>
-    <div class="banner-soft" style="justify-content:flex-start;gap:8px">${ic("checkCircle", 15)}<span>企业版已解锁：可导出全部预约记录，支持批量通过/拒绝与批量取消</span></div>
-    <div class="toolbar">
-      <select class="select" onchange="state.recordFilter.roomId=this.value;render()"><option value="">请选择会议室</option>${state.rooms.map(r => `<option value="${r.id}" ${f.roomId === r.id ? "selected" : ""}>${h(r.name)}</option>`).join("")}</select>
-      <span class="muted">日期范围</span><input class="input" type="date" value="${h(f.from)}" onchange="state.recordFilter.from=this.value;render()"><span class="muted">→</span><input class="input" type="date" value="${h(f.to)}" onchange="state.recordFilter.to=this.value;render()">
-      <input class="input" placeholder="姓名/电话" value="${h(f.keyword)}" oninput="state.recordFilter.keyword=this.value;render();document.querySelector('.toolbar input[placeholder*=姓名]').focus()" style="width:150px">
-      <span class="spacer"></span>
-      ${state.selected.size ? `${selectedPending ? `<button class="btn btn-primary btn-sm" onclick="batchApprove('approve')">批量通过 (${selectedPending})</button><button class="btn btn-danger-outline btn-sm" onclick="batchApprove('reject')">批量拒绝 (${selectedPending})</button>` : ""}<button class="btn btn-danger-outline btn-sm" onclick="batchCancel()">批量取消 (${state.selected.size})</button>` : ""}
-      <button class="btn btn-ghost btn-sm" onclick="exportExcel()">${ic("download")} 导出</button>
-      <button class="btn btn-ghost btn-sm" onclick="state.recordFilter={roomId:'',from:'',to:'',keyword:''};render()">重置</button>
-      <button class="btn btn-primary btn-sm" onclick="render()">搜索</button>
-    </div>
-    <div class="card">
+  const size = state.recordPageSize || 10;
+  const pages = Math.max(1, Math.ceil(list.length / size));
+  if (state.recordPage > pages) state.recordPage = pages;
+  if (state.recordPage < 1) state.recordPage = 1;
+  const pageList = list.slice((state.recordPage - 1) * size, state.recordPage * size);
+  state._visiblePageIds = pageList.map(b => b.id);
+  return `<div class="card">
       <div class="card-hd"><h2>预约记录 <span class="sub">共 ${list.length} 条 · 按提交时间倒序</span></h2>
         <label class="check-line"><input type="checkbox" onchange="toggleAll(this.checked)"> 全选本页</label>
       </div>
       <div class="table-wrap"><table class="tbl"><thead><tr><th style="width:34px"></th><th>场地名称</th><th>会议主题</th><th>预订人</th><th>电话</th><th>使用日期</th><th>开始时间</th><th>结束时间</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>
-        ${list.length ? list.map(b => `<tr>
+        ${pageList.length ? pageList.map(b => `<tr>
           <td><input type="checkbox" ${state.selected.has(b.id) ? "checked" : ""} onchange="toggleSel('${b.id}',this.checked)"></td>
           <td><b>${h(b.roomName)}</b>${b.seriesId ? `<div class="muted" style="font-size:11px">周期 ${b.repeatIndex}/${b.repeatTotal}</div>` : ""}</td><td>${h(b.title)}</td><td>${h(b.booker)}</td><td>${h(b.phone || "-")}</td>
           <td>${b.date}</td><td>${b.start}</td><td>${b.end}</td><td><span class="badge ${b.status}">${h(b.statusLabel)}</span>${b.status === "pending" && b.approvalStep === 2 ? `<div class="muted" style="font-size:11px">待第二审核人</div>` : ""}</td>
@@ -936,11 +948,67 @@ function viewReservationList() {
             <button class="btn btn-outline btn-sm" onclick="go('reservationDetail',{bookingId:'${b.id}'})">详情</button></div></td>
         </tr>`).join("") : `<tr><td colspan="11"><div class="empty">暂无符合条件的预定记录</div></td></tr>`}
       </tbody></table></div>
-      <div class="pager">共 ${list.length} 条 <span class="pg-btn cur">1</span> <span class="muted">10 / 页</span></div>
+      ${recordPager(list.length)}
     </div>`;
 }
+function recordPager(total) {
+  const size = state.recordPageSize || 10;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const cur = Math.min(Math.max(1, state.recordPage || 1), pages);
+  let nums = "";
+  if (pages <= 7) {
+    for (let i = 1; i <= pages; i++) nums += `<button class="pg-btn ${i === cur ? "cur" : ""}" onclick="setRecordPage(${i})">${i}</button>`;
+  } else {
+    nums += `<button class="pg-btn ${cur === 1 ? "cur" : ""}" onclick="setRecordPage(1)">1</button>`;
+    if (cur > 3) nums += `<span class="pg-gap">…</span>`;
+    for (let i = Math.max(2, cur - 1); i <= Math.min(pages - 1, cur + 1); i++) nums += `<button class="pg-btn ${i === cur ? "cur" : ""}" onclick="setRecordPage(${i})">${i}</button>`;
+    if (cur < pages - 2) nums += `<span class="pg-gap">…</span>`;
+    nums += `<button class="pg-btn ${cur === pages ? "cur" : ""}" onclick="setRecordPage(${pages})">${pages}</button>`;
+  }
+  return `<div class="pager area-pager">
+    <span>共 ${total} 条</span>
+    <button class="pg-btn" ${cur <= 1 ? "disabled" : ""} onclick="setRecordPage(${cur - 1})" aria-label="上一页">‹</button>
+    ${nums}
+    <button class="pg-btn" ${cur >= pages ? "disabled" : ""} onclick="setRecordPage(${cur + 1})" aria-label="下一页">›</button>
+    <select class="select pg-size" aria-label="每页条数" onchange="state.recordPageSize=Number(this.value);state.recordPage=1;refreshReservationResults()">${[10, 20, 50].map(n => `<option value="${n}" ${n === size ? "selected" : ""}>${n} / 页</option>`).join("")}</select>
+  </div>`;
+}
+function refreshReservationResults() {
+  const box = document.getElementById("reservationResults");
+  if (box) box.innerHTML = reservationResultsHtml();
+}
+function setRecordPage(p) { state.recordPage = p; refreshReservationResults(); }
+function onRecordKeyword(el) {
+  state.recordFilter.keyword = el.value;
+  state.recordPage = 1;
+  refreshReservationResults();
+}
+function viewReservationList() {
+  const f = state.recordFilter;
+  const counts = state.stats ? state.stats.statusCounts : {};
+  const selectedPending = state.bookings.filter(b => state.selected.has(b.id) && b.status === "pending").length;
+  return `
+    <div class="page-hd"><div><h1>会议室预定 <span class="muted" style="font-weight:400">/ 预定记录</span></h1></div></div>
+    <div class="filter-tabs" style="margin-bottom:12px">
+      <button class="filter-tab ${state.recordScope === "mine" ? "active" : ""}" onclick="state.recordScope='mine';state.recordPage=1;render()">我的申请</button>
+      <button class="filter-tab ${state.recordScope === "all" ? "active" : ""}" onclick="state.recordScope='all';state.recordPage=1;render()">全部申请</button>
+    </div>
+    <div class="pill-tabs" style="margin-bottom:10px">${STATUS.map(([k, l]) => `<button class="pill-tab ${state.recordTab === k ? "active" : ""}" onclick="state.recordTab='${k}';state.selected.clear();state.recordPage=1;render()">${l}<b>${counts[k] || 0}</b></button>`).join("")}</div>
+    <div class="banner-soft" style="justify-content:flex-start;gap:8px">${ic("checkCircle", 15)}<span>企业版已解锁：可导出全部预约记录，支持批量通过/拒绝与批量取消</span></div>
+    <div class="toolbar">
+      <select class="select" onchange="state.recordFilter.roomId=this.value;state.recordPage=1;render()"><option value="">请选择会议室</option>${state.rooms.map(r => `<option value="${r.id}" ${f.roomId === r.id ? "selected" : ""}>${h(r.name)}</option>`).join("")}</select>
+      <span class="muted">日期范围</span><input class="input" type="date" value="${h(f.from)}" onchange="state.recordFilter.from=this.value;state.recordPage=1;render()"><span class="muted">→</span><input class="input" type="date" value="${h(f.to)}" onchange="state.recordFilter.to=this.value;state.recordPage=1;render()">
+      <input class="input" placeholder="姓名/电话" value="${h(f.keyword)}" oninput="onRecordKeyword(this)" style="width:150px">
+      <span class="spacer"></span>
+      ${state.selected.size ? `${selectedPending ? `<button class="btn btn-primary btn-sm" onclick="batchApprove('approve')">批量通过 (${selectedPending})</button><button class="btn btn-danger-outline btn-sm" onclick="batchApprove('reject')">批量拒绝 (${selectedPending})</button>` : ""}<button class="btn btn-danger-outline btn-sm" onclick="batchCancel()">批量取消 (${state.selected.size})</button>` : ""}
+      <button class="btn btn-ghost btn-sm" onclick="exportExcel()">${ic("download")} 导出</button>
+      <button class="btn btn-ghost btn-sm" onclick="state.recordFilter={roomId:'',from:'',to:'',keyword:''};state.recordPage=1;state.selected.clear();render()">重置</button>
+      <button class="btn btn-primary btn-sm" onclick="state.recordPage=1;render()">搜索</button>
+    </div>
+    <div id="reservationResults">${reservationResultsHtml()}</div>`;
+}
 function toggleSel(id, ck) { if (ck) state.selected.add(id); else state.selected.delete(id); render(); }
-function toggleAll(ck) { state.selected = ck ? new Set(state._visibleIds || state.bookings.map(b => b.id)) : new Set(); render(); }
+function toggleAll(ck) { state.selected = ck ? new Set(state._visiblePageIds || state._visibleIds || []) : new Set(); render(); }
 async function cancelBooking(id) {
   const reason = prompt("请输入取消原因（选填）：\n如：会议室临时占用 / 设备故障 / 时间调整 / 其他", "");
   if (reason === null) return;
@@ -990,6 +1058,7 @@ function bookingDept(b) {
 }
 function forwardStatus(b) {
   if (b.status === "pending") return "待审核";
+  if (b.status === "expired") return "已过期";
   if (b.status === "cancelled") return b.rejectReason ? "已拒绝" : "已撤销";
   return "已同意";
 }
@@ -1025,7 +1094,7 @@ function viewReservationDetail() {
   const email = String(s.contactEmail || "").trim();
   const remindTitle = !email ? "尚未绑定提醒邮箱" : (s.emailReminder ? "会议开始提醒已开启" : "会议开始提醒未开启");
   const remindSub = !email ? "请先绑定邮箱，再开启会议开始提醒。" : (s.emailReminder ? `会议开始前会向绑定邮箱 ${email} 发送提醒。` : `提醒邮箱 ${email} 已绑定，开启后将在会议开始前发送提醒。`);
-  const canCancel = b.status !== "cancelled" && b.status !== "ended";
+  const canCancel = !!b.canCancel;
   return `
     <div class="rd-top no-print">
       <button class="btn btn-ghost btn-sm" onclick="go('reservation')">← 返回</button>
@@ -1054,14 +1123,20 @@ function viewReservationDetail() {
     </div>`;
 }
 /* 转发文字：一键复制 + 弹窗展示（对齐参考站） */
-async function copyToClipboard(text) {
-  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+function legacyCopy(text) {
   try {
     const ta = document.createElement("textarea"); ta.value = text; ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
-    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
-    const ok = document.execCommand("copy"); ta.remove(); return ok;
+    ta.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px";
+    document.body.appendChild(ta); ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove(); return ok;
   } catch (e) { return false; }
+}
+async function copyToClipboard(text) {
+  text = String(text == null ? "" : text);
+  try { if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch (e) {}
+  return legacyCopy(text);
 }
 function openForwardModal(b, tipText) {
   openModal(`<div class="modal-hd"><h3>转发文字</h3><button class="modal-close" onclick="closeModal()" aria-label="关闭">×</button></div>
@@ -1094,10 +1169,13 @@ function copyBookingText(id) { copyForwardText(id); }
 /* ---------- 物品 / 组织 / 设置 ---------- */
 function viewItems(mode) {
   const low = state.items.filter(i => Number(i.quantity) <= (Number(i.lowStock) || 2));
-  const list = mode === "my" ? JSON.parse(localStorage.getItem("admin_borrowed") || "[]") : mode === "alerts" ? low : state.items;
+  const activeBorrows = (state.borrows || []).filter(r => r.status === "borrowed");
+  const myId = (state.adminMe && state.adminMe.id) || (state.config && state.config.currentUser && state.config.currentUser.id) || "";
+  const myBorrows = activeBorrows.filter(r => r.borrowerId === myId);
+  const list = mode === "my" ? myBorrows : mode === "alerts" ? low : state.items;
   let body;
   if (mode === "my") {
-    body = list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>物品名称</th><th>分类</th><th>借用时间</th><th>操作</th></tr></thead><tbody>${list.map(x => `<tr><td><b>${h(x.name)}</b></td><td>${h(x.category)}</td><td>${h(x.time)}</td><td><button class="btn btn-outline btn-sm" onclick="returnAdminItem('${x.id}')">归还</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico">${ic("bag", 34)}</div>暂无借用物品</div>`;
+    body = list.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>物品名称</th><th>分类</th><th>数量</th><th>借用时间</th><th>操作</th></tr></thead><tbody>${list.map(x => `<tr><td><b>${h(x.itemName || x.name)}</b></td><td>${h(x.category || "-")}</td><td>${x.quantity || 1}</td><td>${h(fmtDT(x.borrowedAt))}</td><td><button class="btn btn-outline btn-sm" onclick="returnAdminItem('${x.id}')">归还</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico">${ic("bag", 34)}</div>暂无借用物品</div>`;
   } else {
     const typeFilter = state.itemType || "";
     const shown = mode === "alerts" ? list.filter(i => Number(i.quantity) <= (Number(i.lowStock) || 2)) : typeFilter ? list.filter(i => i.type === typeFilter) : list;
@@ -1109,27 +1187,39 @@ function viewItems(mode) {
       </tbody></table></div>`;
   }
   const title = mode === "my" ? "我的物品" : mode === "alerts" ? "库存预警中心" : "全部物品";
+  const borrowCards = mode === "all" ? `<div class="card"><div class="card-hd"><h2>可借用清单</h2></div><div class="card-bd"><div class="flex" style="flex-wrap:wrap;gap:10px">${state.items.map(i => {
+    const stock = Number(i.quantity) || 0;
+    const mine = activeBorrows.some(r => r.borrowerId === myId && r.itemId === i.id);
+    const disabled = stock <= 0 || mine;
+    return `<button class="btn btn-outline btn-sm" ${disabled ? "disabled" : ""} onclick="borrowAdminItem('${i.id}')">${ic("package", 13)} ${mine ? "已借用" : stock <= 0 ? "已借完" : "借用"} ${h(i.name)}（余 ${stock}）</button>`;
+  }).join("")}</div></div></div>
+  <div class="card"><div class="card-hd"><h2>借用记录 <span class="sub">${activeBorrows.length} 件在用</span></h2></div><div class="card-bd">${activeBorrows.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>物品名称</th><th>数量</th><th>借用人</th><th>借用时间</th><th>操作</th></tr></thead><tbody>${activeBorrows.map(r => `<tr><td><b>${h(r.itemName || "")}</b></td><td>${r.quantity || 1}</td><td>${h(r.borrowerName || "")}</td><td>${h(fmtDT(r.borrowedAt))}</td><td><button class="btn btn-outline btn-sm" onclick="returnAdminItem('${r.id}')">归还</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty">暂无借用中记录</div>`}</div></div>` : "";
   return `<div class="page-hd"><div><h1>物品管理 <span class="muted" style="font-weight:400">/ ${title}</span></h1></div>${mode === "my" ? `<button class="btn btn-primary btn-sm" onclick="go('allItems')">去借用物品</button>` : ""}</div>
     <div class="underline-tabs" style="margin-bottom:12px"><button class="underline-tab ${mode === "my" ? "active" : ""}" onclick="go('myItems')">我的物品</button><button class="underline-tab ${mode === "all" ? "active" : ""}" onclick="go('allItems')">全部物品</button><button class="underline-tab ${mode === "alerts" ? "active" : ""}" onclick="go('stockAlerts')">库存预警中心</button></div>
     ${mode === "all" ? `<div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">
       <div class="kpi" style="padding:12px 14px"><div><div class="k-v">${state.items.length}</div><div class="k-l">物品总数</div></div></div>
-      <div class="kpi" style="padding:12px 14px"><div><div class="k-v">${JSON.parse(localStorage.getItem("admin_borrowed") || "[]").length}</div><div class="k-l">在用</div></div></div>
+      <div class="kpi" style="padding:12px 14px"><div><div class="k-v">${activeBorrows.length}</div><div class="k-l">在用</div></div></div>
       <div class="kpi" style="padding:12px 14px"><div><div class="k-v">${state.items.filter(i => Number(i.quantity) > 0).length}</div><div class="k-l">可借</div></div></div>
       <div class="kpi" style="padding:12px 14px"><div><div class="k-v orange">${low.length}</div><div class="k-l">预警数</div></div></div>
     </div>` : ""}
     <div class="card">${body}</div>
-    ${mode === "all" ? `<div class="card"><div class="card-hd"><h2>可借用清单</h2></div><div class="card-bd"><div class="flex" style="flex-wrap:wrap;gap:10px">${state.items.map(i => `<button class="btn btn-outline btn-sm" onclick="borrowAdminItem('${i.id}')">${ic("package", 13)} 借用 ${h(i.name)}（余 ${i.quantity}）</button>`).join("")}</div></div></div>` : ""}`;
+    ${borrowCards}`;
 }
-function borrowAdminItem(id) {
+async function borrowAdminItem(id) {
   const i = state.items.find(x => x.id === id); if (!i) return;
-  const list = JSON.parse(localStorage.getItem("admin_borrowed") || "[]");
-  list.push({ id: i.id + "_" + Date.now(), name: i.name, category: i.category, time: new Date().toLocaleString("zh-CN") });
-  localStorage.setItem("admin_borrowed", JSON.stringify(list));
-  toast("已登记借用", "success"); render();
+  if ((Number(i.quantity) || 0) <= 0) { toast("该物品已借完", "error"); return; }
+  try {
+    await api("/api/borrows", { method: "POST", body: JSON.stringify({ itemId: id, quantity: 1 }) });
+    toast("已登记借用", "success");
+    await loadData();
+  } catch (e) { toast(e.message, "error"); }
 }
-function returnAdminItem(recId) {
-  localStorage.setItem("admin_borrowed", JSON.stringify(JSON.parse(localStorage.getItem("admin_borrowed") || "[]").filter(x => x.id !== recId)));
-  toast("已归还", "success"); render();
+async function returnAdminItem(recId) {
+  try {
+    await api("/api/borrows/" + recId + "/return", { method: "POST" });
+    toast("已归还", "success");
+    await loadData();
+  } catch (e) { toast(e.message, "error"); }
 }
 function openItemEditor(id) {
   const i = id ? state.items.find(x => x.id === id) : { name: "", type: "设备", category: "会议耗材", brand: "", serial: "", quantity: 1, lowStock: 2, location: "" };
@@ -1194,7 +1284,7 @@ function openUserEditor(id) {
   const u = id ? state.users.find(x => x.id === id) : { name: "", phone: "", department: "", role: "member", email: "" };
   openModal(`<div class="modal-hd"><h3>${id ? "编辑员工" : "添加员工"}</h3><button class="modal-close" onclick="closeModal()">×</button></div>
     <div class="modal-bd"><form onsubmit="saveUser(event,'${id || ""}')">
-      <div class="form-grid"><div class="field"><label>姓名 *</label><input class="input" name="name" value="${h(u.name)}" required></div><div class="field"><label>手机号</label><input class="input" name="phone" value="${h(u.phone || "")}"></div>
+      <div class="form-grid"><div class="field"><label>姓名 *</label><input class="input" name="name" value="${h(u.name)}" required></div><div class="field"><label>手机号</label><input class="input" name="phone" value="" placeholder="${id ? (u.phone ? "当前：" + h(u.phone) + "，留空不修改" : "请输入 11 位手机号") : "请输入 11 位手机号"}"></div>
       <div class="field"><label>部门</label><input class="input" name="department" value="${h(u.department || "")}"></div><div class="field"><label>邮箱</label><input class="input" name="email" value="${h(u.email || "")}"></div>
       <div class="field full"><label>角色</label><select class="select" name="role"><option value="member" ${u.role === "member" ? "selected" : ""}>员工</option><option value="admin" ${u.role === "admin" ? "selected" : ""}>管理员</option></select></div></div>
       <div class="modal-ft" style="padding:12px 0 0"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" type="submit">保存</button></div>
@@ -1349,7 +1439,7 @@ function viewMembership() {
         <div class="info-line"><span class="k">会后使用反馈</span><span class="v">${s.enableFeedback ? "已开启" : "未开启"}</span></div>
         <div class="info-line"><span class="k">邮件提醒</span><span class="v">不限量 · ${s.emailReminder ? "已开启" : "未开启"}</span></div>
       </div>
-      <div class="flex" style="flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="openSettingsEditor()">修改预约规则</button><button class="btn btn-outline btn-sm" onclick="openFeedbackList()">查看会后反馈 (${state.feedbacks.length})</button><button class="btn btn-outline btn-sm" onclick="go('banner')">轮播图管理</button></div>
+      <div class="flex" style="flex-wrap:wrap"><button class="btn btn-primary btn-sm" onclick="openSettingsEditor()">修改预约规则</button><button class="btn btn-outline btn-sm" onclick="go('feedbacks')">查看反馈 (${state.feedbacks.length})</button><button class="btn btn-outline btn-sm" onclick="go('banner')">轮播图管理</button></div>
     </div></div>
     ${enterpriseBenefits(s)}`;
 }
@@ -1482,24 +1572,24 @@ async function saveBanner(ev, id) {
 function deleteBanner(id) { if (!confirm("确定删除该轮播图吗？")) return; api("/api/carousel/" + id, { method: "DELETE" }).then(() => { toast("已删除", "success"); loadData(); }); }
 
 function viewProfile() {
-  const s = state.settings, u = state.users.find(x => x.id === "u1") || {};
+  const s = state.settings, u = currentAdmin();
   return `<div class="page-hd"><h1>个人中心</h1></div>
     <div class="card"><div class="card-hd"><h2>${h(s.plan || "企业版")}</h2><span class="teal">额度不限 · ${h(s.planExpire || "长期有效")}</span></div><div class="card-bd"><span class="muted">已创建 ${state.rooms.length} 间会议室（不限量）。周期预定、两级审批、时段锁定、轮播图管理与会后反馈等企业版功能已全部解锁。</span> <span class="link" onclick="go('membership')">查看详情</span></div></div>
     <div class="card"><div class="card-hd"><h2>个人信息</h2><div class="flex"><button class="btn btn-ghost btn-sm" onclick="openPasswordEditor()">设置登录密码</button><button class="btn btn-primary btn-sm" onclick="openProfileEditor()">修改个人信息</button></div></div>
-      <div class="card-bd" style="max-width:560px"><div class="flex" style="margin-bottom:16px"><span class="ava" style="width:44px;height:44px;border-radius:50%;background:#E8F4F2;color:var(--primary);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700">${h((u.name || "张明").slice(0, 1))}</span><div><b style="font-size:15px">${h(u.name || "张明")}</b><div class="muted">管理员 · ${h(s.orgName)}</div></div></div>
+      <div class="card-bd" style="max-width:560px"><div class="flex" style="margin-bottom:16px"><span class="ava" style="width:44px;height:44px;border-radius:50%;background:#E8F4F2;color:var(--primary);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700">${h((u.name || "管").slice(0, 1))}</span><div><b style="font-size:15px">${h(u.name || "管理员")}</b><div class="muted">管理员 · ${h(s.orgName)}</div></div></div>
       <div class="info-list">
-        <div class="info-line"><span class="k">姓名</span><span class="v">${h(u.name || "张明")}</span></div>
+        <div class="info-line"><span class="k">姓名</span><span class="v">${h(u.name || "管理员")}</span></div>
         <div class="info-line"><span class="k">公司名称</span><span class="v">${h(s.orgName)}</span></div>
-        <div class="info-line"><span class="k">部门</span><span class="v">${h(u.department || "综合部")}</span></div>
+        <div class="info-line"><span class="k">部门</span><span class="v">${h(u.department || "未分组")}</span></div>
         <div class="info-line"><span class="k">角色</span><span class="v">管理员</span></div>
-        <div class="info-line"><span class="k">手机号</span><span class="v">${h(u.phone || "13800000001")}</span></div>
-        <div class="info-line"><span class="k">邮箱</span><span class="v">${h(s.contactEmail || "--")}</span></div>
+        <div class="info-line"><span class="k">手机号</span><span class="v">${h(u.phone || "--")}</span></div>
+        <div class="info-line"><span class="k">邮箱</span><span class="v">${h(u.email || s.contactEmail || "--")}</span></div>
       </div>
       <div style="margin-top:18px"><button class="btn btn-danger-outline btn-sm" onclick="logout()">退出登录</button></div>
     </div></div>`;
 }
 function openProfileEditor() {
-  const u = state.users.find(x => x.id === "u1") || {};
+  const u = currentAdmin();
   openModal(`<div class="modal-hd"><h3>修改个人信息</h3><button class="modal-close" onclick="closeModal()">×</button></div>
     <div class="modal-bd"><form onsubmit="saveProfileInfo(event)">
       <div class="field"><label>组织/公司</label><input class="input" value="${h(state.settings.orgName)}" disabled></div>
@@ -1510,16 +1600,19 @@ function openProfileEditor() {
 }
 async function saveProfileInfo(ev) {
   ev.preventDefault();
+  const me = currentAdmin();
+  if (!me.id) { toast("未获取到当前管理员信息，请刷新后重试", "error"); return; }
   const body = Object.fromEntries(new FormData(ev.target).entries());
-  try { await api("/api/users/u1", { method: "PUT", body: JSON.stringify(body) }); closeModal(); toast("个人信息已更新", "success"); loadData(); }
+  try { await api("/api/users/" + encodeURIComponent(me.id), { method: "PUT", body: JSON.stringify(body) }); closeModal(); toast("个人信息已更新", "success"); loadData(); }
   catch (e) { toast(e.message, "error"); }
 }
 function openPasswordEditor() {
   openModal(`<div class="modal-hd"><h3>设置登录密码</h3><button class="modal-close" onclick="closeModal()">×</button></div>
     <div class="modal-bd"><form onsubmit="saveAdminPwd(event)">
+      <div class="field"><label>修改对象</label><select class="select" name="target"><option value="admin">管理员登录密码（本后台）</option><option value="member">员工统一登录密码（用户端）</option></select></div>
       <div class="field"><label>新密码 *</label><input class="input" type="password" name="newPassword" minlength="6" required placeholder="请输入新密码"></div>
       <div class="field"><label>确认密码 *</label><input class="input" type="password" name="confirmPassword" minlength="6" required placeholder="请再次输入新密码"></div>
-      <p class="muted">首次设置后，即可使用手机号和密码登录管理端。</p>
+      <p class="muted">两类密码相互独立：修改管理员密码不会影响员工登录；员工在用户端使用「员工统一登录密码」登录。</p>
       <div class="modal-ft" style="padding:12px 0 0"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" type="submit">设置密码</button></div>
     </form></div>`);
 }
@@ -1527,22 +1620,60 @@ async function saveAdminPwd(ev) {
   ev.preventDefault();
   const f = new FormData(ev.target);
   if (f.get("newPassword") !== f.get("confirmPassword")) { toast("两次输入的密码不一致", "error"); return; }
-  try { await api("/api/admin/password", { method: "POST", body: JSON.stringify({ newPassword: f.get("newPassword") }) }); closeModal(); toast("登录密码已设置", "success"); }
+  const target = f.get("target") === "member" ? "member" : "admin";
+  try { await api("/api/admin/password", { method: "POST", body: JSON.stringify({ newPassword: f.get("newPassword"), target }) }); closeModal(); toast(target === "member" ? "员工统一登录密码已设置" : "管理员登录密码已设置", "success"); }
   catch (e) { toast(e.message, "error"); }
 }
+function feedbackCardHtml(f) {
+  const general = f.kind === "general" || !f.bookingId;
+  const head = general ? `${h(f.author || "员工")} · 意见反馈` : `${h(f.author || "员工")} · ${"★".repeat(f.rating || 5)}`;
+  const meta = general ? "意见反馈" : `${h(f.roomName || "")}${f.date ? " · " + h(f.date) + " " + h(f.start || "") + "-" + h(f.end || "") : ""}`;
+  const fid = h(f.id);
+  return `<div style="padding:12px 0;border-bottom:1px solid var(--line)">
+    <div class="row-between"><b>${head}</b><span class="badge ${f.status === "已处理" ? "idle" : "pending"}">${h(f.status || "待处理")}</span></div>
+    <div class="muted" style="margin-top:2px">${meta} · ${fmtDT(f.createdAt, false)}</div>
+    <p style="margin-top:6px">${h(f.content)}</p>
+    ${f.photo ? `<img src="${h(f.photo)}" style="margin-top:8px;max-width:160px;max-height:120px;border-radius:8px;object-fit:cover;border:1px solid var(--line)">` : ""}
+    <div class="flex" style="margin-top:8px;gap:8px">
+      <input class="input" id="fbReply-${fid}" maxlength="500" placeholder="填写处理备注/回复（选填）" value="${h(f.reply || "")}" style="flex:1;min-width:180px">
+      <button class="btn btn-outline btn-sm" onclick="saveFeedbackReply('${fid}')">保存备注</button>
+    </div>
+    <div style="margin-top:8px"><button class="btn ${f.status === "已处理" ? "btn-ghost" : "btn-outline"} btn-sm" onclick="toggleFeedbackStatus('${fid}','${f.status === "已处理" ? "待处理" : "已处理"}')">${f.status === "已处理" ? "重新标记为待处理" : "标记为已处理"}</button></div>
+  </div>`;
+}
+function refreshFeedbackView() {
+  if (state.page === "feedbacks") { render(); return; }
+  const root = document.getElementById("modalRoot");
+  if (root && root.innerHTML.trim()) openFeedbackList();
+}
+function setFeedbackTab(t) { state.feedbackTab = t; render(); }
+function viewFeedbacks() {
+  const tab = state.feedbackTab || "all";
+  const all = state.feedbacks || [];
+  const pendingCount = all.filter(f => f.status !== "已处理").length;
+  const doneCount = all.length - pendingCount;
+  const list = tab === "pending" ? all.filter(f => f.status !== "已处理") : tab === "done" ? all.filter(f => f.status === "已处理") : all;
+  return `<div class="page-hd"><div><h1>意见反馈 <span class="muted" style="font-weight:400">/ 反馈中心</span></h1><div class="desc">查看员工意见与会后使用反馈，填写处理备注并标记处理状态</div></div></div>
+    <div class="pill-tabs" style="margin-bottom:12px">
+      <button class="pill-tab ${tab === "all" ? "active" : ""}" onclick="setFeedbackTab('all')">全部<b>${all.length}</b></button>
+      <button class="pill-tab ${tab === "pending" ? "active" : ""}" onclick="setFeedbackTab('pending')">待处理<b>${pendingCount}</b></button>
+      <button class="pill-tab ${tab === "done" ? "active" : ""}" onclick="setFeedbackTab('done')">已处理<b>${doneCount}</b></button>
+    </div>
+    <div class="card"><div class="card-bd">${list.length ? list.map(feedbackCardHtml).join("") : `<div class="empty"><div class="ico">${ic("chat", 34)}</div>暂无反馈</div>`}</div></div>`;
+}
 function openFeedbackList() {
-  openModal(`<div class="modal-hd"><h3>会后使用反馈（${state.feedbacks.length}）</h3><button class="modal-close" onclick="closeModal()">×</button></div>
-    <div class="modal-bd" style="max-height:70vh;overflow:auto">${state.feedbacks.length ? state.feedbacks.map(f => `<div style="padding:12px 0;border-bottom:1px solid var(--line)">
-      <div class="row-between"><b>${h(f.author || "员工")} · ${"★".repeat(f.rating || 5)}</b><span class="badge ${f.status === "已处理" ? "idle" : "pending"}">${h(f.status || "待处理")}</span></div>
-      <div class="muted" style="margin-top:2px">${h(f.roomName || "")}${f.date ? " · " + h(f.date) + " " + h(f.start || "") + "-" + h(f.end || "") : ""} · ${fmtDT(f.createdAt, false)}</div>
-      <p style="margin-top:6px">${h(f.content)}</p>
-      ${f.photo ? `<img src="${h(f.photo)}" style="margin-top:8px;max-width:160px;max-height:120px;border-radius:8px;object-fit:cover;border:1px solid var(--line)">` : ""}
-      ${f.reply ? `<p class="muted" style="margin-top:6px">处理备注：${h(f.reply)}</p>` : ""}
-      <div style="margin-top:8px"><button class="btn ${f.status === "已处理" ? "btn-ghost" : "btn-outline"} btn-sm" onclick="toggleFeedbackStatus('${f.id}','${f.status === "已处理" ? "待处理" : "已处理"}')">${f.status === "已处理" ? "重新标记为待处理" : "标记为已处理"}</button></div>
-    </div>`).join("") : `<div class="empty"><div class="ico">${ic("chat", 34)}</div>暂无会后反馈</div>`}</div>`);
+  openModal(`<div class="modal-hd"><h3>反馈中心（${state.feedbacks.length}）</h3><button class="modal-close" onclick="closeModal()">×</button></div>
+    <div class="modal-bd" style="max-height:70vh;overflow:auto">${state.feedbacks.length ? state.feedbacks.map(feedbackCardHtml).join("") : `<div class="empty"><div class="ico">${ic("chat", 34)}</div>暂无反馈</div>`}</div>`);
 }
 async function toggleFeedbackStatus(id, status) {
-  try { await api("/api/feedbacks/" + id, { method: "PUT", body: JSON.stringify({ status }) }); toast("反馈状态已更新", "success"); await loadData(); openFeedbackList(); }
+  try { await api("/api/feedbacks/" + id, { method: "PUT", body: JSON.stringify({ status }) }); toast("反馈状态已更新", "success"); await loadData(); refreshFeedbackView(); }
+  catch (e) { toast(e.message, "error"); }
+}
+async function saveFeedbackReply(id) {
+  const el = document.getElementById("fbReply-" + id);
+  const reply = el ? el.value.trim() : "";
+  if (reply.length > 500) { toast("处理备注不能超过 500 字", "error"); return; }
+  try { await api("/api/feedbacks/" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify({ reply }) }); toast("处理备注已保存", "success"); await loadData(); refreshFeedbackView(); }
   catch (e) { toast(e.message, "error"); }
 }
 
@@ -1592,6 +1723,7 @@ async function moveRoom(idx, delta) {
 }
 function quickBook(date, startMin, roomId, endMin) {
   const s = state.settings;
+  const me = currentAdmin();
   const step = s.slotMinutes || 30;
   const end = toTime(Math.min(Math.max(startMin + step, endMin || (startMin + step)), toMin(s.timeEnd)));
   openModal(`<div class="modal-hd"><h3>新建预约</h3><button class="modal-close" onclick="closeModal()">×</button></div>
@@ -1602,8 +1734,8 @@ function quickBook(date, startMin, roomId, endMin) {
         <div class="field"><label>开始时间</label><input class="input" type="time" name="start" value="${toTime(startMin)}" required></div>
         <div class="field"><label>结束时间</label><input class="input" type="time" name="end" value="${end}" required></div>
         <div class="field full"><label>会议主题 *</label><input class="input" name="title" required placeholder="请输入会议主题"></div>
-        <div class="field"><label>预定人 *</label><input class="input" name="booker" value="张明" required></div>
-        <div class="field"><label>联系电话</label><input class="input" name="phone" value="13800000001"></div>
+        <div class="field"><label>预定人 *</label><input class="input" name="booker" value="${h(me.name || "")}" required></div>
+        <div class="field"><label>联系电话</label><input class="input" name="phone" value="${h(me.phone || "")}"></div>
         <div class="field"><label>参会人数</label><input class="input" type="number" name="attendees"></div>
         <div class="field"><label>周期预定（企业版）</label><select class="select" name="repeatMode" onchange="document.getElementById('repeatCountField').style.display=this.value==='none'?'none':'block'"><option value="none">不重复</option><option value="week">按周重复</option><option value="day">按天重复</option></select></div>
         <div class="field" id="repeatCountField" style="display:none"><label>重复次数（含首次，最多 60 次）</label><input class="input" type="number" name="repeatCount" min="2" max="60" value="2"></div>
@@ -1816,7 +1948,7 @@ function exportExcel() {
 }
 function exportWeekImage() {
   const days = weekDates(), s = state.settings;
-  const bs = state.bookings.filter(b => b.status !== "cancelled" && days.includes(b.date) && (!state.weekRoom || b.roomId === state.weekRoom));
+  const bs = state.bookings.filter(b => activeBooking(b) && days.includes(b.date) && (!state.weekRoom || b.roomId === state.weekRoom));
   const c = document.createElement("canvas"); c.width = 1100; c.height = 620;
   const ctx = c.getContext("2d");
   ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
@@ -1845,8 +1977,11 @@ function exportWeekImage() {
   toast("已导出时间轴图片", "success");
 }
 function copyText(text) {
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast("已复制：" + text, "success")).catch(() => toast("复制失败", "error"));
-  else toast("内容：" + text);
+  text = String(text == null ? "" : text);
+  copyToClipboard(text).then(ok => {
+    if (ok) toast("已复制：" + text, "success");
+    else toast("复制失败，请手动选择复制", "error");
+  });
 }
 function nowMin() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
 

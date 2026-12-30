@@ -110,6 +110,7 @@ img { display: block; max-width: 100%; }
 .badge.upcoming { background: var(--primary-soft); color: var(--primary-dark); }
 .badge.ongoing { background: #E3F0FF; color: var(--blue); }
 .badge.ended { background: #F1F3F6; color: var(--text-3); }
+.badge.expired { background: #F1F3F6; color: var(--text-3); }
 .badge.cancelled { background: #FEECEC; color: var(--danger); }
 
 .empty-state { text-align: center; padding: 34px 20px; color: var(--text-3); }
@@ -1080,6 +1081,7 @@ img { display: block; max-width: 100%; }
 .bd-tag.upcoming { background: #EAF1FF; color: #2F6FE0; }
 .bd-tag.ongoing { background: #E3F6F4; color: #0C8F89; }
 .bd-tag.ended { background: #F1F3F6; color: #7B8794; }
+.bd-tag.expired { background: #F1F3F6; color: #7B8794; }
 .bd-tag.cancelled { background: #FEECEC; color: #D9534F; }
 .bd-rows { padding: 2px 0 6px; }
 .bd-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 0; font-size: 14px; line-height: 1.55; }

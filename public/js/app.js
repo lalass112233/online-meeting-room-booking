@@ -14,6 +14,7 @@ const savedUid = localStorage.getItem("current_user_id");
 const state = {
   view: "home", prevView: "home", sub: "",
   config: null, rooms: [], bookings: [], stats: null, user: null,
+  items: [], borrows: [],
   adminToken: localStorage.getItem("admin_token") || "",
   userId: savedUid !== null ? savedUid : "",
   pendingNav: null, loginPhone: "", loginPwd: "",
@@ -21,7 +22,7 @@ const state = {
   roomQuery: "", overviewTab: "byRoom", overviewRoom: "", overviewDate: "today", overviewKw: "",
   dayViewDate: todayStr(), singleRoomId: "", singleStart: todayStr(),
   detailRoomId: "", detailDate: todayStr(), selStart: "", selEnd: "",
-  bookingEditId: "", bookingBatch: false, bdId: "", editDate: "", editStart: "", editEnd: "", hist: [],
+  bookingEditId: "", bookingBatch: false, bdId: "", editDate: "", editStart: "", editEnd: "", hist: [], _navIdx: 0,
   recordsTab: "all", recordsTitle: "会议室预定记录", recordsSelected: new Set(), recordsMine: false,
   heroIdx: 0
 };
@@ -34,6 +35,29 @@ function nowMin() { const d = new Date(); return d.getHours() * 60 + d.getMinute
 function toMin(t) { const [a, b] = String(t).split(":").map(Number); return a * 60 + b; }
 function toTime(m) { return pad(Math.floor(m / 60)) + ":" + pad(m % 60); }
 function overlaps(a1, a2, b1, b2) { return a1 < b2 && a2 > b1; }
+function isAdminUser() { return !!(state.user && state.user.role === "admin"); }
+function canApproveBooking(b) { return !!(b && b.status === "pending" && isAdminUser()); }
+function activeBooking(b) { return !!(b && b.status !== "cancelled" && b.status !== "expired"); }
+function slotStep() {
+  const v = Number(state.config && state.config.org && state.config.org.slotMinutes);
+  return [15, 30, 60].includes(v) ? v : 30;
+}
+// 按开放时间起点与后台粒度生成可预约时段（支持非整点开放时间）
+function daySlots() {
+  const org = state.config && state.config.org;
+  if (!org) return [];
+  const step = slotStep();
+  const start = toMin(org.timeStart), end = toMin(org.timeEnd);
+  const out = [];
+  for (let m = start; m + step <= end; m += step) out.push({ start: m, end: m + step });
+  return out;
+}
+function fmtBorrowTime(iso) {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
 function maskPhone(p) { const s = String(p || ""); return s.length >= 7 ? s.slice(0, 3) + "****" + s.slice(-4) : s; }
 function avatarColor(name) { const cs = ["#4F6EF7", "#00A896", "#F59E0B", "#EC4899", "#8B5CF6"]; let n = 0; for (const c of String(name || "")) n += c.charCodeAt(0); return cs[n % cs.length]; }
 function initial(name) { return String(name || "?").slice(0, 1); }
@@ -114,8 +138,8 @@ function closeModal() { $("#modalRoot").innerHTML = ""; document.body.style.over
 
 async function loadAll() {
   try {
-    const [cfg, rooms, bookings, stats] = await Promise.all([
-      api("/api/config"), api("/api/rooms"), api("/api/bookings"), api("/api/stats")
+    const [cfg, rooms, bookings, stats, items] = await Promise.all([
+      api("/api/config"), api("/api/rooms"), api("/api/bookings"), api("/api/stats"), api("/api/items")
     ]);
     state.config = cfg;
     document.title = siteName();
@@ -123,6 +147,8 @@ async function loadAll() {
     state.rooms = rooms;
     state.bookings = mergeGuestBookings(bookings);
     state.stats = stats;
+    state.items = items;
+    try { state.borrows = state.userId ? await api("/api/borrows?mine=1") : []; } catch (e) { state.borrows = []; }
     if (state.overviewRoom && !rooms.some(r => r.id === state.overviewRoom)) state.overviewRoom = "";
     if (!state.singleRoomId || !rooms.some(r => r.id === state.singleRoomId)) state.singleRoomId = rooms[0] ? rooms[0].id : "";
     if (!state.detailRoomId && rooms.length) state.detailRoomId = rooms[0].id;
@@ -136,10 +162,51 @@ function isLoggedIn() { return !!(state.userId && state.user); }
 function guestAllowed() { return !!(state.config && state.config.org && state.config.org.guestBooking); }
 const GUEST_VIEWS = ["book", "detail", "overview", "booking", "bookingDetail"];
 function canOpen(view) { return isLoggedIn() || ["home", "mine", "login", "register"].includes(view) || (guestAllowed() && GUEST_VIEWS.includes(view)); }
+
+/* ---------- History API（手机返回键/N 返回上一屏，而不是直接退出站点） ---------- */
+const HIST_KEYS = ["view", "prevView", "sub", "detailRoomId", "detailDate", "selStart", "selEnd", "bookingEditId", "bookingBatch", "editDate", "editStart", "editEnd", "bdId", "recordsTab", "recordsTitle", "recordsMine", "selectedDate", "roomQuery", "overviewTab", "overviewRoom", "overviewDate", "overviewKw", "dayViewDate", "singleRoomId", "singleStart"];
+function historySnapshot() {
+  const snap = {};
+  HIST_KEYS.forEach(k => { snap[k] = state[k]; });
+  snap.hist = state.hist.slice();
+  snap.recordsSelected = Array.from(state.recordsSelected || []);
+  snap.pendingNav = state.pendingNav || null;
+  snap.bfDraft = state._bfDraft ? Object.assign({}, state._bfDraft) : null;
+  return snap;
+}
+function restoreHistorySnapshot(snap) {
+  if (!snap) return;
+  HIST_KEYS.forEach(k => { if (Object.prototype.hasOwnProperty.call(snap, k)) state[k] = snap[k]; });
+  state.hist = Array.isArray(snap.hist) ? snap.hist.slice() : [];
+  state.recordsSelected = new Set(snap.recordsSelected || []);
+  state.pendingNav = snap.pendingNav || null;
+  state._bfDraft = snap.bfDraft || null;
+}
+function replaceHistoryState() {
+  try {
+    if (window.history && history.replaceState) history.replaceState({ mr: 1, idx: state._navIdx || 0, snap: historySnapshot() }, "");
+  } catch (e) {}
+}
+function pushHistoryState() {
+  state._navIdx = (state._navIdx || 0) + 1;
+  try {
+    if (window.history && history.pushState) history.pushState({ mr: 1, idx: state._navIdx, snap: historySnapshot() }, "");
+  } catch (e) {}
+}
+function onPopState(ev) {
+  const st = ev.state;
+  if (!st || !st.mr) return;
+  state._navIdx = Number(st.idx) || 0;
+  restoreHistorySnapshot(st.snap);
+  render();
+  window.scrollTo(0, 0);
+}
+
 function go(view, opts = {}) {
   if (!canOpen(view)) {
     state.pendingNav = { view, opts };
     state.view = "login";
+    pushHistoryState();
     render();
     window.scrollTo({ top: 0, behavior: "instant" });
     return;
@@ -162,12 +229,14 @@ function go(view, opts = {}) {
   if (opts.recordsTitle) state.recordsTitle = opts.recordsTitle;
   state.recordsSelected = new Set();
   state.recordsMine = !!opts.mine;
+  pushHistoryState();
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function back() {
   if (state.view === "booking" && state.bookingEditId) { state.bookingEditId = ""; state.bookingBatch = false; state._bfDraft = null; }
+  if ((state._navIdx || 0) > 0) { history.back(); return; }
   const to = state.hist.length ? state.hist.pop() : "home";
   state.view = to;
   state.prevView = state.hist.length ? state.hist[state.hist.length - 1] : "home";
@@ -200,6 +269,7 @@ function render() {
     default: page.innerHTML = viewHome();
   }
   afterRender();
+  replaceHistoryState();
 }
 
 function afterRender() {
@@ -238,10 +308,10 @@ function renderBottomNav() {
 }
 
 function roomById(id) { return state.rooms.find(r => r.id === id); }
-function bookingsFor(roomId, date) { return state.bookings.filter(b => b.roomId === roomId && b.date === date && b.status !== "cancelled"); }
+function bookingsFor(roomId, date) { return state.bookings.filter(b => b.roomId === roomId && b.date === date && activeBooking(b)); }
 function isRoomBusyNow(roomId) {
   const t = nowMin(), today = todayStr();
-  return state.bookings.some(b => b.roomId === roomId && b.date === today && b.status !== "cancelled" && toMin(b.start) <= t && t < toMin(b.end));
+  return state.bookings.some(b => b.roomId === roomId && b.date === today && activeBooking(b) && toMin(b.start) <= t && t < toMin(b.end));
 }
 
 
@@ -275,7 +345,7 @@ function myBookings() {
 function upcomingMine() {
   const today = todayStr(), now = nowMin();
   return myBookings()
-    .filter(b => b.status !== "cancelled" && (b.date > today || (b.date === today && toMin(b.end) > now)))
+    .filter(b => activeBooking(b) && (b.date > today || (b.date === today && toMin(b.end) > now)))
     .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
 }
 
@@ -473,7 +543,7 @@ function viewHome() {
   const s = state.config ? state.config.org : { name: "星云科技", bookDaysAhead: 7, timeStart: "08:00", timeEnd: "19:00" };
   const carousel = (state.config && state.config.carousel) || [];
   const slide = carousel.length ? carousel[state.heroIdx % carousel.length] : { title: "智慧会议 · 高效协作", subtitle: "在线预约，随时掌握会议室使用状态" };
-  const todayBookings = state.bookings.filter(b => b.date === todayStr() && b.status !== "cancelled").sort((a, b) => a.start.localeCompare(b.start));
+  const todayBookings = state.bookings.filter(b => b.date === todayStr() && activeBooking(b)).sort((a, b) => a.start.localeCompare(b.start));
   const dots = carousel.length > 1 ? `<div class="hero-dots">${carousel.map((_, i) => `<i class="${i === state.heroIdx % carousel.length ? "on" : ""}" onclick="state.heroIdx=${i};render()"></i>`).join("")}</div>` : "";
 
   return `
@@ -567,46 +637,54 @@ function personalMineBlocks() {
 }
 
 /* ---------- Book (Room List) ---------- */
+function bookFilteredRooms() {
+  const q = state.roomQuery.trim().toLowerCase();
+  return state.rooms.filter(r => !q || r.name.toLowerCase().includes(q) || String(r.equipmentText || "").toLowerCase().includes(q));
+}
+function roomListHtml() {
+  const list = bookFilteredRooms();
+  const today = todayStr(), now = nowMin(), slots = daySlots();
+  return list.length ? list.map(r => {
+    const bs = bookingsFor(r.id, state.selectedDate).sort((a, b) => a.start.localeCompare(b.start));
+    const busy = isRoomBusyNow(r.id);
+    let cells = "";
+    for (const sl of slots) {
+      const booked = bs.some(b => overlaps(sl.start, sl.end, toMin(b.start), toMin(b.end)));
+      const past = state.selectedDate === today && sl.start <= now;
+      const label = sl.start % 60 === 0 ? String(Math.floor(sl.start / 60)) : "";
+      cells += `<button class="hcell ${booked ? "on" : ""} ${past && !booked ? "past" : ""}" onclick="event.stopPropagation();go('detail',{roomId:'${r.id}',date:'${state.selectedDate}',selStart:'${toTime(sl.start)}',selEnd:'${toTime(sl.end)}'})"><span>${label}</span><i></i></button>`;
+    }
+    return `<div class="rb-card" onclick="go('detail',{roomId:'${r.id}',date:'${state.selectedDate}'})">
+      <div class="rb-cover">${coverImg(r)}</div>
+      <div class="rb-body">
+        <div class="rb-title"><h3>${h(r.name)}</h3><span class="rstat ${busy ? "busy" : "idle"}">${busy ? "使用中" : "空闲中"}</span></div>
+        <div class="rb-meta">
+          <span class="mi">${icon("users")}${r.capacity}人间</span>
+          ${bs.length ? `<span class="mi">${icon("file")}累计${bs.length}次预定</span>` : ""}
+        </div>
+        <div class="rb-hours">${cells}</div>
+      </div>
+    </div>`;
+  }).join("") : `<div class="empty-state"><div class="ico">🔍</div><p>没有找到匹配的会议室</p></div>`;
+}
+function onRoomQuery(el) {
+  state.roomQuery = el.value;
+  const box = document.getElementById("roomList");
+  if (box) box.innerHTML = roomListHtml();
+}
 function viewBook() {
   const s = state.config.org;
-  const q = state.roomQuery.trim().toLowerCase();
-  const list = state.rooms.filter(r => !q || r.name.toLowerCase().includes(q) || String(r.equipmentText || "").toLowerCase().includes(q));
   const days = [];
   for (let i = 0; i < Math.min(s.bookDaysAhead, 14); i++) days.push(addDays(todayStr(), i));
-  const today = todayStr(), now = nowMin();
-  const startH = Math.ceil(toMin(s.timeStart) / 60), endH = Math.ceil(toMin(s.timeEnd) / 60);
 
   return `
-    <div class="msearch rb-search">${icon("search")}<input type="text" placeholder="搜索会议室" value="${h(state.roomQuery)}" oninput="state.roomQuery=this.value;render();const i=document.querySelector('.rb-search input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}"></div>
+    <div class="msearch rb-search">${icon("search")}<input type="text" placeholder="搜索会议室" value="${h(state.roomQuery)}" oninput="onRoomQuery(this)"></div>
     <div class="date-strip m-dates">${days.map(d => {
-      const has = state.bookings.some(b => b.date === d && b.status !== "cancelled");
+      const has = state.bookings.some(b => b.date === d && activeBooking(b));
       return `<button class="date-chip ${d === state.selectedDate ? "active" : ""} ${has ? "has-book" : ""}" onclick="state.selectedDate='${d}';render()">
         <div class="d">${Number(d.slice(8))}</div><div class="w">${weekOf(d)}</div></button>`;
     }).join("")}</div>
-    <div class="rb-list">
-      ${list.length ? list.map(r => {
-        const bs = bookingsFor(r.id, state.selectedDate).sort((a, b) => a.start.localeCompare(b.start));
-        const busy = isRoomBusyNow(r.id);
-        let hours = "";
-        for (let hh = startH; hh < endH; hh++) {
-          const st = hh * 60, en = st + 60;
-          const booked = bs.some(b => overlaps(st, en, toMin(b.start), toMin(b.end)));
-          const past = state.selectedDate === today && st <= now;
-          hours += `<button class="hcell ${booked ? "on" : ""} ${past && !booked ? "past" : ""}" onclick="event.stopPropagation();go('detail',{roomId:'${r.id}',date:'${state.selectedDate}',selStart:'${toTime(st)}',selEnd:'${toTime(en)}'})"><span>${hh}</span><i></i></button>`;
-        }
-        return `<div class="rb-card" onclick="go('detail',{roomId:'${r.id}',date:'${state.selectedDate}'})">
-          <div class="rb-cover">${coverImg(r)}</div>
-          <div class="rb-body">
-            <div class="rb-title"><h3>${h(r.name)}</h3><span class="rstat ${busy ? "busy" : "idle"}">${busy ? "使用中" : "空闲中"}</span></div>
-            <div class="rb-meta">
-              <span class="mi">${icon("users")}${r.capacity}人间</span>
-              ${bs.length ? `<span class="mi">${icon("file")}累计${bs.length}次预定</span>` : ""}
-            </div>
-            <div class="rb-hours">${hours}</div>
-          </div>
-        </div>`;
-      }).join("") : `<div class="empty-state"><div class="ico">🔍</div><p>没有找到匹配的会议室</p></div>`}
-    </div>
+    <div class="rb-list" id="roomList">${roomListHtml()}</div>
     <div class="no-more">没有更多数据了</div>`;
 }
 
@@ -621,20 +699,18 @@ function viewDetail() {
   for (let i = 0; i < Math.min(s.bookDaysAhead, 14); i++) days.push(addDays(today, i));
   if (!days.includes(date)) days.unshift(date);
 
-  const startH = Math.ceil(toMin(s.timeStart) / 60), endH = Math.floor(toMin(s.timeEnd) / 60);
   const bs = bookingsFor(room.id, date);
   let slots = "";
-  for (let hh = startH; hh < endH; hh++) {
-    const st = hh * 60, en = st + 60;
-    const booked = bs.some(b => overlaps(st, en, toMin(b.start), toMin(b.end)));
-    const past = date === today && st <= now;
-    const sel = state.selStart && state.selStart === toTime(st) && state.selEnd === toTime(en);
-    const withSel = state.selStart && overlaps(st, en, toMin(state.selStart), toMin(state.selEnd));
+  for (const sl of daySlots()) {
+    const booked = bs.some(b => overlaps(sl.start, sl.end, toMin(b.start), toMin(b.end)));
+    const past = date === today && sl.start <= now;
+    const sel = state.selStart && state.selStart === toTime(sl.start) && state.selEnd === toTime(sl.end);
+    const withSel = state.selStart && overlaps(sl.start, sl.end, toMin(state.selStart), toMin(state.selEnd));
     const cls = booked ? "booked" : past ? "past" : (sel || withSel) ? "selected" : "free";
-    const handler = (!booked && !past) ? `onclick="pickHour(${hh})"` : "";
+    const handler = (!booked && !past) ? `onclick="pickSlot(${sl.start},${sl.end})"` : "";
     slots += `<button class="slot-cell ${cls}" ${handler}>${booked
-      ? `<span style="font-size:10px;opacity:.7">${toTime(st)}</span><span class="lock">🔒</span>`
-      : toTime(st)}</button>`;
+      ? `<span style="font-size:10px;opacity:.7">${toTime(sl.start)}</span><span class="lock">🔒</span>`
+      : toTime(sl.start)}</button>`;
   }
   const dur = state.selStart ? Math.round((toMin(state.selEnd) - toMin(state.selStart)) / 6) / 10 : 0;
   const dayRecords = state.bookings.filter(b => b.roomId === room.id && b.date === today).sort((a, b) => a.start.localeCompare(b.start));
@@ -691,8 +767,8 @@ function viewDetail() {
     </div>`;
 }
 
-function pickHour(hh) {
-  const st = hh * 60, en = st + 60, start = toTime(st), end = toTime(en);
+function pickSlot(st, en) {
+  const start = toTime(st), end = toTime(en);
   if (!state.selStart) { state.selStart = start; state.selEnd = end; render(); return; }
   if (state.selStart === start && state.selEnd === end) { state.selStart = ""; state.selEnd = ""; render(); return; }
   const ns = Math.min(toMin(state.selStart), st), ne = Math.max(toMin(state.selEnd), en);
@@ -726,15 +802,12 @@ function viewOverview() {
 }
 
 function overviewByRoom() {
-  const today = todayStr(), tomorrow = addDays(today, 1);
   const dateOpts = [["today", "今天"], ["tomorrow", "明天"], ["week", "未来7天"], ["all", "全部日期"]];
-  const dateLabel = (dateOpts.find(x => x[0] === state.overviewDate) || dateOpts[0])[1];
   const selRoom = state.overviewRoom ? state.rooms.find(r => r.id === state.overviewRoom) : null;
-  const kw = (state.overviewKw || "").trim().toLowerCase();
-  const rooms = state.rooms.filter(r => !state.overviewRoom || r.id === state.overviewRoom);
+  const dateLabel = (dateOpts.find(x => x[0] === state.overviewDate) || dateOpts[0])[1];
   return `
     <div class="ov-card ov-search-card">
-      <div class="msearch">${icon("search")}<input type="text" placeholder="搜索会议主题/预约人/手机号" value="${h(state.overviewKw || "")}" oninput="state.overviewKw=this.value;render();const i=document.querySelector('.ov-search-card input');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}"></div>
+      <div class="msearch">${icon("search")}<input type="text" placeholder="搜索会议主题/预约人/手机号" value="${h(state.overviewKw || "")}" oninput="onOverviewKw(this)"></div>
       <div class="ov-filters">
         <label class="ovf ovf-room"><span class="ovf-t">${h(selRoom ? selRoom.name : "全部会议室")}<i>▾</i></span>
           <select onchange="state.overviewRoom=this.value;render()"><option value="">全部会议室</option>${state.rooms.map(r => `<option value="${r.id}" ${state.overviewRoom === r.id ? "selected" : ""}>${h(r.name)}</option>`).join("")}</select></label>
@@ -742,32 +815,41 @@ function overviewByRoom() {
           <select onchange="state.overviewDate=this.value;render()">${dateOpts.map(([v, l]) => `<option value="${v}" ${state.overviewDate === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       </div>
     </div>
-    <div class="ov-rooms">
-      ${rooms.map(r => {
-        let bs = state.bookings.filter(b => b.roomId === r.id && b.status !== "cancelled");
-        if (state.overviewDate === "today") bs = bs.filter(b => b.date === today);
-        else if (state.overviewDate === "tomorrow") bs = bs.filter(b => b.date === tomorrow);
-        else if (state.overviewDate === "week") bs = bs.filter(b => b.date >= today && b.date <= addDays(today, 6));
-        if (kw) bs = bs.filter(b => [b.title, b.booker, b.phone, b.roomName].some(x => String(x || "").toLowerCase().includes(kw)));
-        bs.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
-        return `<div class="ov-room">
-          <div class="ov-room-hd"><h3>${h(r.name)}</h3><span class="ov-count"><i>${bs.length}</i>个预约</span></div>
-          ${bs.length ? bs.map(b => `
-            <div class="ov-bk" onclick="openBookingDetail('${b.id}')">
-              <div class="ov-bk-who"><span class="avatar" style="background:${b.avatarColor || avatarColor(b.booker)}">${h(initial(b.booker))}</span><b>${h(b.booker)}</b></div>
-              <div class="ov-bk-info">
-                <div class="ov-bk-date"><em>${weekOf(b.date)}</em><strong>${Number(b.date.slice(5, 7))}月${Number(b.date.slice(8))}日</strong></div>
-                <div class="ov-bk-line">${b.start}-${b.end} ${b.durationHours}小时</div>
-                <div class="ov-bk-line">会议主题：${h(b.title)}</div>
-                <div class="ov-bk-line">联系电话 ${h(b.phone || "-")}</div>
-              </div>
-              <span class="ov-bk-chev">›</span>
-            </div>`).join("")
-          : `<div class="ov-empty">${emptyClip()}<h4>暂无预约</h4><p>还没有人预约这间会议室</p><button class="ov-empty-btn" onclick="go('detail',{roomId:'${r.id}',date:'${today}'})">立即预约</button></div>`}
-        </div>`;
-      }).join("")}
-    </div>
+    <div class="ov-rooms" id="ovRooms">${overviewRoomsHtml()}</div>
     <div class="no-more">没有更多数据了</div>`;
+}
+function onOverviewKw(el) {
+  state.overviewKw = el.value;
+  const box = document.getElementById("ovRooms");
+  if (box) box.innerHTML = overviewRoomsHtml();
+}
+function overviewRoomsHtml() {
+  const today = todayStr(), tomorrow = addDays(today, 1);
+  const kw = (state.overviewKw || "").trim().toLowerCase();
+  const rooms = state.rooms.filter(r => !state.overviewRoom || r.id === state.overviewRoom);
+  return rooms.map(r => {
+    let bs = state.bookings.filter(b => b.roomId === r.id && activeBooking(b));
+    if (state.overviewDate === "today") bs = bs.filter(b => b.date === today);
+    else if (state.overviewDate === "tomorrow") bs = bs.filter(b => b.date === tomorrow);
+    else if (state.overviewDate === "week") bs = bs.filter(b => b.date >= today && b.date <= addDays(today, 6));
+    if (kw) bs = bs.filter(b => [b.title, b.booker, b.phone, b.roomName].some(x => String(x || "").toLowerCase().includes(kw)));
+    bs.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+    return `<div class="ov-room">
+      <div class="ov-room-hd"><h3>${h(r.name)}</h3><span class="ov-count"><i>${bs.length}</i>个预约</span></div>
+      ${bs.length ? bs.map(b => `
+        <div class="ov-bk" onclick="openBookingDetail('${b.id}')">
+          <div class="ov-bk-who"><span class="avatar" style="background:${b.avatarColor || avatarColor(b.booker)}">${h(initial(b.booker))}</span><b>${h(b.booker)}</b></div>
+          <div class="ov-bk-info">
+            <div class="ov-bk-date"><em>${weekOf(b.date)}</em><strong>${Number(b.date.slice(5, 7))}月${Number(b.date.slice(8))}日</strong></div>
+            <div class="ov-bk-line">${b.start}-${b.end} ${b.durationHours}小时</div>
+            <div class="ov-bk-line">会议主题：${h(b.title)}</div>
+            <div class="ov-bk-line">联系电话 ${h(b.phone || "-")}</div>
+          </div>
+          <span class="ov-bk-chev">›</span>
+        </div>`).join("")
+      : `<div class="ov-empty">${emptyClip()}<h4>暂无预约</h4><p>还没有人预约这间会议室</p><button class="ov-empty-btn" onclick="go('detail',{roomId:'${r.id}',date:'${today}'})">立即预约</button></div>`}
+    </div>`;
+  }).join("");
 }
 
 function overviewDay() {
@@ -798,7 +880,7 @@ function overviewDay() {
               <div class="day-hours">${hours.map(t => `<div class="day-hour">${t}</div>`).join("")}${showNow ? `<span class="day-now-tag" style="left:${run}%">${nowStr}</span>` : ""}</div>
             </div>
             ${state.rooms.map(r => {
-              const bs = state.bookings.filter(b => b.roomId === r.id && b.date === d && b.status !== "cancelled").sort((a, b) => a.start.localeCompare(b.start));
+              const bs = state.bookings.filter(b => b.roomId === r.id && b.date === d && activeBooking(b)).sort((a, b) => a.start.localeCompare(b.start));
               return `<div class="day-row">
                 <div class="day-stick day-room">
                   <h4>${h(r.name)}</h4>
@@ -859,7 +941,7 @@ function overviewSingle() {
   const start = toMin(s.timeStart), end = toMin(s.timeEnd), step = 30, rowH = 32;
   const slots = [];
   for (let m = start; m < end; m += step) slots.push(m);
-  const bs = state.bookings.filter(b => b.roomId === r.id && b.date >= from && b.date <= to && b.status !== "cancelled");
+  const bs = state.bookings.filter(b => b.roomId === r.id && b.date >= from && b.date <= to && activeBooking(b));
   const rangeLabel = `${Number(from.slice(5, 7))}/${Number(from.slice(8))} – ${Number(to.slice(5, 7))}/${Number(to.slice(8))}`;
   return `
     <div class="ov-card wk-card">
@@ -955,7 +1037,7 @@ function exportSingleWeekImage() {
     if (i < rows) { ctx.fillStyle = "#3E4A57"; ctx.font = "11px 'Microsoft YaHei',sans-serif"; ctx.fillText(toTime(start + i * step), 12, y + 19); }
   }
   for (let i = 0; i <= 7; i++) { const x = x0 + i * colW; ctx.beginPath(); ctx.moveTo(x + 0.5, 76); ctx.lineTo(x + 0.5, top + rows * rh); ctx.stroke(); }
-  days.forEach((d, di) => state.bookings.filter(b => b.roomId === r.id && b.date === d && b.status !== "cancelled").forEach(b => {
+  days.forEach((d, di) => state.bookings.filter(b => b.roomId === r.id && b.date === d && activeBooking(b)).forEach(b => {
     const y = top + ((toMin(b.start) - start) / step) * rh + 2;
     const hh = Math.max(20, ((toMin(b.end) - toMin(b.start)) / step) * rh - 4);
     const x = x0 + di * colW + 3;
@@ -1041,15 +1123,14 @@ function subTitle(sub) {
 
 /* ---------- Records ---------- */
 function viewRecords() {
-  const tabs = [["all", "全部"], ["pending", "待审核"], ["upcoming", "未开始"], ["ongoing", "进行中"], ["ended", "已结束"], ["cancelled", "已取消"]];
-  const myUid = state.userId, myName = state.user ? state.user.name : "";
-  const src = state.recordsMine ? state.bookings.filter(b => b.bookerId === myUid || b.booker === myName) : state.bookings;
+  const tabs = [["all", "全部"], ["pending", "待审核"], ["upcoming", "未开始"], ["ongoing", "进行中"], ["ended", "已结束"], ["expired", "已过期"], ["cancelled", "已取消"]];
+  const myUid = state.userId;
+  const src = state.recordsMine ? state.bookings.filter(b => b.bookerId === myUid) : state.bookings;
   let counts = {};
   if (state.recordsMine) { counts.all = src.length; src.forEach(b => { counts[b.status] = (counts[b.status] || 0) + 1; }); }
   else counts = state.stats ? state.stats.statusCounts : {};
   const list = src.filter(b => state.recordsTab === "all" || b.status === state.recordsTab);
   const selCount = state.recordsSelected.size;
-  const canApprove = state.user && state.user.role === "admin";
   return `
     <div class="status-tabs">${tabs.map(([k, l]) => `<button class="status-tab ${state.recordsTab === k ? "active" : ""}" onclick="state.recordsTab='${k}';state.recordsSelected.clear();render()"><span class="n">${counts[k] || 0}</span>${l}</button>`).join("")}</div>
     <div class="records-toolbar">
@@ -1073,8 +1154,8 @@ function viewRecords() {
           </div>
         </div>
         <div class="record-actions">
-          <label class="check-inline" style="margin-right:auto"><input type="checkbox" ${state.recordsSelected.has(b.id) ? "checked" : ""} onchange="toggleRecordSel('${b.id}',this.checked)">选择</label>
-          ${b.status === "pending" && canApprove ? `<button class="btn btn-primary btn-sm" onclick="approveBooking('${b.id}','approve')">通过</button><button class="btn btn-ghost btn-sm" onclick="approveBooking('${b.id}','reject')">拒绝</button>` : ""}
+          ${b.canCancel ? `<label class="check-inline" style="margin-right:auto"><input type="checkbox" ${state.recordsSelected.has(b.id) ? "checked" : ""} onchange="toggleRecordSel('${b.id}',this.checked)">选择</label>` : ""}
+          ${canApproveBooking(b) ? `<button class="btn btn-primary btn-sm" onclick="approveBooking('${b.id}','approve')">通过</button><button class="btn btn-ghost btn-sm" onclick="approveBooking('${b.id}','reject')">拒绝</button>` : ""}
           ${b.canCancel ? `<button class="btn btn-ghost btn-sm" onclick="cancelBooking('${b.id}')">取消预订</button>` : ""}
           <button class="btn btn-primary btn-sm" onclick="openBookingDetail('${b.id}')">查看详情</button>
         </div>
@@ -1095,7 +1176,7 @@ async function cancelBooking(id) {
 async function batchCancel() {
   if (!state.recordsSelected.size) return;
   if (!confirm("确定批量取消选中的 " + state.recordsSelected.size + " 条预定吗？")) return;
-  try { await api("/api/bookings/cancel-batch", { method: "POST", body: JSON.stringify({ ids: [...state.recordsSelected] }) }); toast("批量取消成功", "success"); loadAll(); }
+  try { await api("/api/bookings/cancel-batch", { method: "POST", body: JSON.stringify({ ids: [...state.recordsSelected] }) }); state.recordsSelected.clear(); toast("批量取消成功", "success"); loadAll(); }
   catch (e) { toast(e.message, "error"); }
 }
 async function approveBooking(id, action) {
@@ -1176,11 +1257,18 @@ function subManageItems() {
 }
 
 function subMyItems() {
-  const borrowed = JSON.parse(localStorage.getItem("borrowed_items") || "[]");
+  const borrowed = (state.borrows || []).filter(x => x.status === "borrowed");
+  const mineIds = new Set(borrowed.map(x => x.itemId));
   return `<div class="section-hd"><h2>我的借用物品</h2></div>
-    <div class="card">${borrowed.length ? borrowed.map(x => `<div class="meeting-item" style="cursor:default"><div class="info"><h4>${h(x.name)}</h4><p>借用时间：${h(x.time)}</p></div><button class="btn btn-ghost btn-sm" onclick="returnItem('${x.id}')">归还</button></div>`).join("") : `<div class="empty-state"><div class="ico">📦</div><p>暂无借用物品</p></div>`}</div>
+    <div class="card">${borrowed.length ? borrowed.map(x => `<div class="meeting-item" style="cursor:default"><div class="info"><h4>${h(x.itemName || x.name)}${Number(x.quantity) > 1 ? " × " + x.quantity : ""}</h4><p>借用时间：${h(fmtBorrowTime(x.borrowedAt))}</p></div><button class="btn btn-ghost btn-sm" onclick="returnItem('${x.id}')">归还</button></div>`).join("") : `<div class="empty-state"><div class="ico">📦</div><p>暂无借用物品</p></div>`}</div>
     <div class="section-hd"><h2>可借用物品</h2></div>
-    <div class="card">${(state.items || []).map(i => `<div class="meeting-item" style="cursor:default"><div class="info"><h4>${h(i.name)}</h4><p>${h(i.category)} · 库存 ${i.quantity} · ${h(i.location)}</p></div><button class="btn btn-outline btn-sm" onclick="borrowItem('${i.id}')">借用</button></div>`).join("")}</div>`;
+    <div class="card">${(state.items || []).map(i => {
+      const stock = Number(i.quantity) || 0;
+      const mine = mineIds.has(i.id);
+      const disabled = stock <= 0 || mine;
+      const label = mine ? "已借用" : stock <= 0 ? "已借完" : "借用";
+      return `<div class="meeting-item" style="cursor:default"><div class="info"><h4>${h(i.name)}</h4><p>${h(i.category)} · 库存 ${stock} · ${h(i.location)}</p></div><button class="btn btn-outline btn-sm" ${disabled ? "disabled" : ""} onclick="borrowItem('${i.id}')">${label}</button></div>`;
+    }).join("") || `<div class="empty-state"><p>暂无可借用物品</p></div>`}</div>`;
 }
 
 function subCarousel() {
@@ -1260,7 +1348,7 @@ function subProfile() {
   const u = state.user || {};
   return `<div class="card card-pad"><form onsubmit="saveProfile(event)">
     <div class="field"><label>姓名</label><input class="input" name="name" value="${h(u.name)}"></div>
-    <div class="field"><label>手机号</label><input class="input" name="phone" value="${h((state.user && state.user.phone) || "")}"></div>
+    <div class="field"><label>手机号</label><input class="input" name="phone" value="" placeholder="${u.phone ? "当前：" + h(u.phone) + "（留空表示不修改）" : "请输入 11 位手机号"}"></div>
     <div class="field"><label>部门</label><input class="input" name="department" value="${h(u.department || "")}"></div>
     <button class="btn btn-primary btn-block" type="submit">保存个人信息</button>
   </form></div>
@@ -1298,8 +1386,23 @@ function subPC() {
 }
 
 function subFeedback() {
-  return `<div class="card card-pad"><div class="field"><label>意见与建议</label><textarea class="textarea" id="fbText" placeholder="请描述您遇到的问题或建议"></textarea></div>
-    <button class="btn btn-primary btn-block" onclick="toast('感谢反馈，我们会尽快处理', 'success');back()">提交反馈</button></div>`;
+  return `<div class="card card-pad"><div class="field"><label>意见与建议</label><textarea class="textarea" id="fbText" maxlength="1000" placeholder="请描述您遇到的问题或建议"></textarea></div>
+    <button class="btn btn-primary btn-block" id="fbSubmit" onclick="submitGeneralFeedback()">提交反馈</button></div>`;
+}
+async function submitGeneralFeedback() {
+  const el = document.getElementById("fbText");
+  const content = ((el && el.value) || "").trim();
+  if (!content) { toast("请填写反馈内容", "error"); return; }
+  const btn = document.getElementById("fbSubmit");
+  if (btn) btn.disabled = true;
+  try {
+    await api("/api/feedbacks", { method: "POST", body: JSON.stringify({ content }) });
+    toast("感谢反馈，我们会尽快处理", "success");
+    back();
+  } catch (e) {
+    toast(e.message, "error");
+    if (btn) btn.disabled = false;
+  }
 }
 
 /* ---------- Modals ---------- */
@@ -1328,7 +1431,10 @@ function syncEditDuration() {
 }
 function toggleBookingBatch(el) {
   const f = document.getElementById("bookingForm");
-  if (f) state._bfDraft = { title: (f.title && f.title.value) || "", note: (f.note && f.note.value) || "", attendees: (f.attendees && f.attendees.value) || "" };
+  if (f) {
+    const val = n => { const x = f.elements.namedItem(n); return x ? String(x.value || "") : ""; };
+    state._bfDraft = { title: val("title"), note: val("note"), attendees: val("attendees") };
+  }
   state.bookingBatch = !!(el && el.checked);
   render();
 }
@@ -1356,8 +1462,11 @@ function viewBooking() {
     const days = [];
     for (let i = 0; i < Math.min(s.bookDaysAhead, 60); i++) days.push(addDays(todayStr(), i));
     if (!days.includes(date)) days.unshift(date);
-    const step = Number(s.slotMinutes) || 30, times = [];
-    for (let m = toMin(s.timeStart); m <= toMin(s.timeEnd); m += step) times.push(toTime(m));
+    const times = [];
+    for (const sl of daySlots()) {
+      if (!times.length) times.push(toTime(sl.start));
+      times.push(toTime(sl.end));
+    }
     editHtml = `<div class="bk-card">
       <h3 class="bk-h">预定时间</h3>
       <div class="bk-time-edit">
@@ -1505,14 +1614,10 @@ function openBookingDetail(id) {
 }
 function copySilent(text, okMsg) {
   const done = () => toast(okMsg || "已复制", "success");
-  const fb = () => {
-    const ta = document.createElement("textarea");
-    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); done(); } catch (e) { toast("复制失败", "error"); }
-    ta.remove();
-  };
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(fb); else fb();
+  text = String(text == null ? "" : text);
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, okMsg || "已复制", "复制失败，请长按手动复制"));
+  } else fallbackCopy(text, okMsg || "已复制", "复制失败，请长按手动复制");
 }
 function bookingShareText(b, withLink) {
   const room = roomById(b.roomId);
@@ -1691,7 +1796,7 @@ function viewBookingDetail() {
   if (b.rejectReason) rows.push({ k: "拒绝原因", v: b.rejectReason });
   if (b.cancelReason) rows.push({ k: "取消原因", v: b.cancelReason });
   const acts = [
-    (b.status === "pending" && isLoggedIn()) ? `<button class="btn btn-primary btn-sm" onclick="approveBooking('${b.id}','approve')">通过审核</button><button class="btn btn-danger-outline btn-sm" onclick="approveBooking('${b.id}','reject')">拒绝</button>` : "",
+    canApproveBooking(b) ? `<button class="btn btn-primary btn-sm" onclick="approveBooking('${b.id}','approve')">通过审核</button><button class="btn btn-danger-outline btn-sm" onclick="approveBooking('${b.id}','reject')">拒绝</button>` : "",
     isLoggedIn() && org.enableFeedback && (b.status === "ended" || b.status === "ongoing") ? `<button class="btn btn-outline btn-sm" onclick="openFeedbackForm('${b.id}')">填写会后反馈</button>` : "",
     b.canCancel ? `<button class="btn btn-danger-outline btn-sm" onclick="cancelBooking('${b.id}')">取消预定</button>` : ""
   ].filter(Boolean).join("");
@@ -1906,18 +2011,22 @@ async function saveItem(ev, id) {
 }
 function deleteItem(id) { if (confirm("确定删除该物品吗？")) ensureAdminAction(() => api("/api/items/" + id, { method: "DELETE" })); }
 
-function borrowItem(id) {
+async function borrowItem(id) {
   const i = (state.items || []).find(x => x.id === id);
   if (!i) return;
-  const list = JSON.parse(localStorage.getItem("borrowed_items") || "[]");
-  list.push({ id: i.id + "_" + Date.now(), itemId: i.id, name: i.name, time: new Date().toLocaleString("zh-CN") });
-  localStorage.setItem("borrowed_items", JSON.stringify(list));
-  toast("已登记借用：" + i.name, "success"); render();
+  if ((Number(i.quantity) || 0) <= 0) { toast("该物品已借完", "error"); return; }
+  try {
+    await api("/api/borrows", { method: "POST", body: JSON.stringify({ itemId: id, quantity: 1 }) });
+    toast("已登记借用：" + i.name, "success");
+    await loadAll();
+  } catch (e) { toast(e.message, "error"); }
 }
-function returnItem(recId) {
-  const list = JSON.parse(localStorage.getItem("borrowed_items") || "[]").filter(x => x.id !== recId);
-  localStorage.setItem("borrowed_items", JSON.stringify(list));
-  toast("已归还", "success"); render();
+async function returnItem(recId) {
+  try {
+    await api("/api/borrows/" + recId + "/return", { method: "POST" });
+    toast("已归还", "success");
+    await loadAll();
+  } catch (e) { toast(e.message, "error"); }
 }
 
 function openCarouselEditor(id) {
@@ -2032,24 +2141,35 @@ function fillUserLogin(phone) {
   const btn = pw && pw.closest("form") ? pw.closest("form").querySelector(".lg-submit") : null;
   if (btn) btn.focus();
 }
-function copyText(text) {
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(() => toast("已复制：" + text, "success")).catch(() => fallbackCopy(text));
-  } else fallbackCopy(text);
-}
-function fallbackCopy(text) {
+function fallbackCopy(text, okMsg, failMsg) {
   const ta = document.createElement("textarea");
-  ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
-  document.body.appendChild(ta); ta.select();
-  try { document.execCommand("copy"); toast("已复制：" + text, "success"); } catch (e) { toast("复制失败", "error"); }
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px";
+  document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  try { ta.setSelectionRange(0, text.length); } catch (e) {}
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
   ta.remove();
+  if (ok) { toast(okMsg || ("已复制：" + text), "success"); return true; }
+  toast(failMsg || "复制失败，请长按手动复制", "error");
+  return false;
+}
+function copyText(text) {
+  text = String(text == null ? "" : text);
+  if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast("已复制：" + text, "success")).catch(() => fallbackCopy(text, "已复制：" + text));
+  } else fallbackCopy(text, "已复制：" + text);
 }
 
 // Load items & all carousel as part of init
 async function init() {
+  state._navIdx = 0;
+  replaceHistoryState();
+  window.addEventListener("popstate", onPopState);
   await loadAll();
   try {
-    state.items = await api("/api/items");
     state.config.carouselAll = await api("/api/carousel");
     render();
   } catch (e) {}
