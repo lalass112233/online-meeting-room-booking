@@ -21,7 +21,8 @@
     "preLockMinutes": 0,
     "enableFeedback": true,
     "notice": "欢迎使用在线会议室预定系统。会议室请在预约时段内使用，如因个人原因未准时使用，将视为已使用。",
-    "adminPassword": "admin888"
+    "adminPassword": "scrypt$d14f9882e5af3c5314aa90581380505c$47e86202f15b14eaf1d0b99fd000ce60c7dfa39aae63dc5330dd022e812c02d16dab4fd4dbc69866dbab382fe28ff9ca48a5b2f2635e5c03f0d530e1ec5832b8",
+    "memberPassword": "scrypt$4a9f1944a66fdfbc0bdcbcecbac254e8$4d2762f599a940bda0e33c6d4109c79fa7cef238a96c617d0243fcf9d35e925f155c89ede0e94177e99251a5bbe874556df3546eaccc0b3ab79443edf0a6c427"
   },
   "rooms": [
     {
@@ -286,5 +287,6 @@
       "createdAt": "2026-12-29T02:00:00.000Z"
     }
   ],
-  "feedbacks": []
+  "feedbacks": [],
+  "sessions": []
 }

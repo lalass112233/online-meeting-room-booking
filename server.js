@@ -1,5 +1,6 @@
 const express = require("express");
 const multer = require("multer");
+const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
 const QRCode = require("qrcode");
@@ -11,7 +12,9 @@ const PORT = Number(process.env.PORT) || 3456;
 const DATA_DIR = path.join(__dirname, "data");
 const UPLOADS_DIR = path.join(__dirname, "public", "uploads");
 const DB_FILE = path.join(DATA_DIR, "db.json");
-const DEFAULT_ADMIN_PASSWORD = "admin888";
+const INITIAL_ADMIN_FILE = path.join(DATA_DIR, "initial-admin-password.txt");
+const INITIAL_MEMBER_FILE = path.join(DATA_DIR, "initial-member-password.txt");
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 [DATA_DIR, UPLOADS_DIR].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true }); });
 
@@ -68,6 +71,67 @@ function escHtml(s) {
 }
 function uid(prefix) { return prefix + uuidv4().slice(0, 10); }
 
+// ---------- Password hashing & one-time initial credentials ----------
+function hashPassword(pwd) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(String(pwd), salt, 64).toString("hex");
+  return "scrypt$" + salt + "$" + hash;
+}
+function isPasswordHash(v) {
+  return typeof v === "string" && /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/.test(v);
+}
+function verifyPassword(pwd, stored) {
+  if (!isPasswordHash(stored)) return false;
+  const parts = String(stored).split("$");
+  const calc = crypto.scryptSync(String(pwd == null ? "" : pwd), parts[1], 64);
+  const expected = Buffer.from(parts[2], "hex");
+  return calc.length === expected.length && crypto.timingSafeEqual(calc, expected);
+}
+function sha256(v) { return crypto.createHash("sha256").update(String(v)).digest("hex"); }
+function randomToken() { return crypto.randomBytes(32).toString("hex"); }
+function removeFileQuietly(fp) { try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch (e) {} }
+function issueInitialPassword(db, key) {
+  const envKey = key === "adminPassword" ? "INITIAL_ADMIN_PASSWORD" : "INITIAL_MEMBER_PASSWORD";
+  const initFile = key === "adminPassword" ? INITIAL_ADMIN_FILE : INITIAL_MEMBER_FILE;
+  const label = key === "adminPassword" ? "管理员登录密码" : "员工统一登录密码";
+  let pwd = String(process.env[envKey] || "");
+  if (pwd && (pwd.length < 8 || !/[A-Za-z]/.test(pwd) || !/\d/.test(pwd))) {
+    console.warn("[安全] " + envKey + " 不符合强度要求（至少 8 位且含字母和数字），已忽略并使用随机密码");
+    pwd = "";
+  }
+  if (!pwd) pwd = crypto.randomBytes(9).toString("base64url");
+  db.settings[key] = hashPassword(pwd);
+  try { fs.writeFileSync(initFile, pwd + "\n", { encoding: "utf-8", mode: 0o600 }); }
+  catch (e) { console.error("写入初始密码文件失败:", e.message); }
+  console.log("[安全] 已生成" + label + "，请查看 " + initFile + "（首次登录后请修改密码并删除该文件）");
+}
+// 只接受 scrypt 哈希；旧库中的明文口令或缺失口令一律重置为随机初始密码并写出一次性密码文件
+function ensurePasswordStorage(db) {
+  let changed = false;
+  ["adminPassword", "memberPassword"].forEach(key => {
+    if (isPasswordHash(db.settings[key])) return;
+    issueInitialPassword(db, key);
+    changed = true;
+  });
+  return changed;
+}
+// 补齐会话集合；旧版明文管理员令牌一次性转为 SHA-256 哈希存储（客户端原令牌仍有效）
+function migrateTokenBindings(db) {
+  let changed = false;
+  if (!Array.isArray(db.sessions)) { db.sessions = []; changed = true; }
+  if (!Array.isArray(db.adminTokens)) { db.adminTokens = []; changed = true; }
+  const fallbackAdmin = db.users.find(u => u.id === "u1" && u.role === "admin") || db.users.find(u => u.role === "admin");
+  db.adminTokens.forEach(t => {
+    if (!t.userId && fallbackAdmin) { t.userId = fallbackAdmin.id; changed = true; }
+    if (t.token) {
+      if (!t.tokenHash) t.tokenHash = sha256(t.token);
+      delete t.token;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
 const PLAN_NAME = "企业版";
 const MAX_CAROUSEL = 5;
 
@@ -100,8 +164,7 @@ function defaultSettings() {
     enableFeedback: true,
     guestBooking: false,
     notice: "企业版已开通：会议室、员工、物品与邮件提醒均不限量，支持按天/按周周期预定、两级审批与会后反馈。会议室可在规定时间进行预订，如因个人原因未准时使用会议室，将视为已使用。",
-    smtp: defaultSmtp(),
-    adminPassword: DEFAULT_ADMIN_PASSWORD
+    smtp: defaultSmtp()
   };
 }
 
@@ -259,7 +322,6 @@ function loadDB() {
   }
   if (raw.version !== 2) {
     const settings = Object.assign(defaultSettings(), raw.settings || {});
-    if (!settings.memberPassword) settings.memberPassword = settings.adminPassword || DEFAULT_ADMIN_PASSWORD;
     const rooms = (raw.rooms || []).map(migrateRoom);
     const users = raw.users && raw.users.length ? raw.users : defaultUsers();
     const bookings = (raw.bookings || []).map(b => {
@@ -283,7 +345,8 @@ function loadDB() {
       items: raw.items && raw.items.length ? raw.items : defaultItems(),
       borrows: Array.isArray(raw.borrows) ? raw.borrows : [],
       carousel: raw.carousel || defaultCarousel(),
-      adminTokens: raw.adminTokens || []
+      adminTokens: raw.adminTokens || [],
+      sessions: Array.isArray(raw.sessions) ? raw.sessions : []
     };
     // Seed one demonstration booking for today so every view has meaningful content on first launch
     const today = fmtDate(new Date());
@@ -307,6 +370,8 @@ function loadDB() {
         createdAt: new Date().toISOString()
       });
     }
+    ensurePasswordStorage(db);
+    migrateTokenBindings(db);
     saveDB(db);
     return db;
   }
@@ -335,10 +400,6 @@ function loadDB() {
     if (!raw.settings.approvalMode) raw.settings.approvalMode = raw.settings.requireApproval ? "one" : "none";
     raw.settings.requireApproval = raw.settings.approvalMode !== "none";
   }
-  // 员工统一登录密码与管理员登录密码拆分；旧库首次迁移时沿用原管理密码，避免全体成员登录失效
-  if (!raw.settings.memberPassword) {
-    raw.settings.memberPassword = String((raw.settings && raw.settings.adminPassword) || "") || DEFAULT_ADMIN_PASSWORD;
-  }
   raw.settings.smtp = Object.assign(defaultSmtp(), raw.settings.smtp || {});
   if (!raw.mailLog) raw.mailLog = [];
   if (!raw.items) raw.items = defaultItems();
@@ -354,6 +415,10 @@ function loadDB() {
   else raw.borrows = raw.borrows.map(r => Object.assign({ quantity: 1, status: "borrowed", returnedAt: "", borrowerId: "", borrowerName: "", itemName: "", category: "" }, r));
   if (!raw.locks) raw.locks = [];
   if (!raw.adminTokens) raw.adminTokens = [];
+  if (!Array.isArray(raw.sessions)) raw.sessions = [];
+  const tokenChanged = migrateTokenBindings(raw);
+  const pwdChanged = ensurePasswordStorage(raw);
+  if (tokenChanged || pwdChanged) saveDB(raw);
   return raw;
 }
 
@@ -601,11 +666,20 @@ async function runReminderTick() {
 const reminderTimer = setInterval(runReminderTick, 60 * 1000);
 if (reminderTimer.unref) reminderTimer.unref();
 
-// Multer for cover / carousel image upload
+// Multer for cover / carousel / feedback image upload
+const IMAGE_EXT_RE = /\.(jpg|jpeg|png|gif|webp|bmp)$/i;
+const IMAGE_MIME_RE = /^image\/(jpeg|png|gif|webp|bmp)$/i;
+function safeImageExt(file) {
+  const ext = path.extname((file && file.originalname) || "").toLowerCase();
+  return IMAGE_EXT_RE.test(ext) ? ext : "";
+}
+function isAllowedImage(file) {
+  return !!safeImageExt(file) && IMAGE_MIME_RE.test(String((file && file.mimetype) || ""));
+}
 const storage = multer.diskStorage({
   destination: UPLOADS_DIR,
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || ".jpg";
+    const ext = safeImageExt(file) || ".jpg";
     cb(null, "cover_" + uuidv4() + ext);
   }
 });
@@ -613,14 +687,15 @@ const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    cb(null, /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(path.extname(file.originalname)));
+    if (!isAllowedImage(file)) return cb(new Error("仅支持 JPG / PNG / GIF / WEBP 图片"));
+    cb(null, true);
   }
 });
 // 站点 Logo：单独存储前缀，限制 2MB 的常见位图格式
 const logoStorage = multer.diskStorage({
   destination: UPLOADS_DIR,
   filename: (req, file, cb) => {
-    const ext = (path.extname(file.originalname) || ".png").toLowerCase();
+    const ext = safeImageExt(file) || ".png";
     cb(null, "logo_" + uuidv4() + ext);
   }
 });
@@ -628,7 +703,10 @@ const logoUpload = multer({
   storage: logoStorage,
   limits: { fileSize: 2 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    cb(null, /\.(jpg|jpeg|png|gif|webp)$/i.test(path.extname(file.originalname)));
+    if (!isAllowedImage(file) || !/^image\/(jpeg|png|gif|webp)$/i.test(String((file && file.mimetype) || ""))) {
+      return cb(new Error("仅支持 JPG / PNG / GIF / WEBP 图片"));
+    }
+    cb(null, true);
   }
 });
 function removeLogoFile(url) {
@@ -637,100 +715,142 @@ function removeLogoFile(url) {
   try { if (fs.existsSync(fp)) fs.unlinkSync(fp); } catch (e) {}
 }
 
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Referrer-Policy", "same-origin");
+  next();
+});
 app.use(express.json({ limit: "2mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
-// 有效管理员令牌对应的管理员账号（新令牌记录登录账号 id，旧令牌回退到默认管理员）
+// ---------- 身份解析：只认服务端签发的令牌，不信任前端自报的 x-user-id / query.userId ----------
+function findAdminToken(db, token) {
+  if (!token) return null;
+  const h = sha256(token);
+  return (db.adminTokens || []).find(t => t.tokenHash === h) || null;
+}
+// 管理员令牌必须绑定到仍存在且角色为 admin 的账号，不回退到默认管理员
 function adminActor(req, db) {
   db = db || loadDB();
-  const token = req.headers["x-admin-token"];
-  if (!token) return null;
-  const found = (db.adminTokens || []).find(t => t.token === token);
+  const found = findAdminToken(db, req.headers["x-admin-token"]);
   if (!found) return null;
-  const byId = found.userId && db.users.find(u => u.id === found.userId);
-  return byId || db.users.find(u => u.id === "u1" && u.role === "admin") || db.users.find(u => u.role === "admin") || null;
+  const u = db.users.find(x => x.id === found.userId);
+  return u && u.role === "admin" ? u : null;
 }
-
+function sessionTokenOf(req) {
+  const h = req.headers["x-session-token"];
+  if (h) return String(h);
+  const m = /^Bearer\s+(.+)$/i.exec(String(req.headers["authorization"] || ""));
+  return m ? m[1].trim() : "";
+}
+function findSession(db, token) {
+  if (!token) return null;
+  const h = sha256(token);
+  const now = Date.now();
+  const s = (db.sessions || []).find(x => x.tokenHash === h);
+  if (!s || !s.expiresAt || new Date(s.expiresAt).getTime() <= now) return null;
+  return s;
+}
+function sessionActor(req, db) {
+  db = db || loadDB();
+  const s = findSession(db, sessionTokenOf(req));
+  if (!s) return null;
+  return db.users.find(u => u.id === s.userId) || null;
+}
+// 匿名/无头请求没有任何身份，不再回退为管理员
 function currentUser(req) {
-  if (req.headers["x-guest"] === "1") return null;
   const db = loadDB();
-  const id = req.headers["x-user-id"] || req.query.userId;
-  if (id) {
-    const u = db.users.find(x => x.id === id);
-    if (u) return u;
-  }
-  const admin = adminActor(req, db);
-  if (admin) return admin;
-  return db.users.find(u => u.role === "admin") || db.users[0] || null;
+  return sessionActor(req, db) || adminActor(req, db);
 }
-
 function isStaff(u) { return !!(u && u.role === "admin"); }
-
-// 仅采信请求显式携带的身份（不套用 currentUser 的无头兜底），用于写操作鉴权，避免匿名请求被当成管理员
 function requestActor(req) {
-  if (req.headers["x-guest"] === "1") return null;
-  const id = req.headers["x-user-id"] || req.query.userId;
-  if (!id) return null;
   const db = loadDB();
-  return db.users.find(u => u.id === id) || null;
+  return sessionActor(req, db) || adminActor(req, db);
 }
-
-// 兼容带管理员令牌的后台请求：优先显式员工身份，其次有效管理员令牌对应的管理员账号
 function explicitUser(req, db) {
   db = db || loadDB();
-  if (req.headers["x-guest"] === "1") return null;
-  const id = req.headers["x-user-id"] || req.query.userId;
-  if (id) return db.users.find(u => u.id === id) || null;
-  return adminActor(req, db);
+  return sessionActor(req, db) || adminActor(req, db);
 }
-
 function adminTokenValid(req, db) {
-  const token = req.headers["x-admin-token"];
-  return !!(token && (db.adminTokens || []).some(t => t.token === token));
+  db = db || loadDB();
+  return !!findAdminToken(db, req.headers["x-admin-token"]);
 }
-
+function hasAdmin(req) { return !!adminActor(req); }
+function requireLogin(req, res, next) {
+  const actor = requestActor(req);
+  if (!actor) return res.status(401).json({ error: "请先登录" });
+  req.actor = actor;
+  next();
+}
 function requireAdmin(req, res, next) {
   const token = req.headers["x-admin-token"];
   if (!token) return res.status(401).json({ error: "未登录" });
   const db = loadDB();
-  const found = db.adminTokens.find(t => t.token === token);
+  const found = findAdminToken(db, token);
   if (!found) return res.status(401).json({ error: "登录已过期" });
+  const actor = db.users.find(u => u.id === found.userId);
+  if (!actor || actor.role !== "admin") return res.status(403).json({ error: "无管理员权限" });
   found.lastAccess = new Date().toISOString();
   saveDB(db);
+  req.adminActor = actor;
   req.isAdmin = true;
   next();
 }
-
+function issueSession(db, userId) {
+  const token = randomToken();
+  db.sessions.push({
+    tokenHash: sha256(token), userId,
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + SESSION_TTL_MS).toISOString()
+  });
+  return token;
+}
+function issueAdminToken(db, userId) {
+  const token = randomToken();
+  db.adminTokens.push({ tokenHash: sha256(token), userId: userId || "", createdAt: new Date().toISOString() });
+  return token;
+}
+function cleanupSession(db, req) {
+  const token = sessionTokenOf(req);
+  if (!token) return false;
+  const h = sha256(token);
+  const before = (db.sessions || []).length;
+  db.sessions = (db.sessions || []).filter(s => s.tokenHash !== h);
+  return db.sessions.length !== before;
+}
 function cleanTokens(db) {
   const now = Date.now();
-  db.adminTokens = db.adminTokens.filter(t => now - new Date(t.createdAt).getTime() < 7 * 24 * 60 * 60 * 1000);
+  db.adminTokens = (db.adminTokens || []).filter(t => now - new Date(t.createdAt).getTime() < 7 * 24 * 60 * 60 * 1000);
+  db.sessions = (db.sessions || []).filter(s => s.expiresAt && new Date(s.expiresAt).getTime() > now);
 }
 
 // ---------- Auth & Config ----------
 app.post("/api/admin/login", (req, res) => {
   const db = loadDB();
   const { password } = req.body || {};
+  const pwd = String(password == null ? "" : password);
   const phone = String((req.body || {}).phone || "").trim();
   let adminUser = null;
   if (phone) {
     const u = db.users.find(x => x.phone === phone);
-    if (!u || u.role !== "admin" || password !== db.settings.adminPassword) {
+    if (!u || u.role !== "admin" || !verifyPassword(pwd, db.settings.adminPassword)) {
       return res.status(403).json({ error: "手机号或密码错误" });
     }
     adminUser = u;
-  } else if (password !== db.settings.adminPassword) {
+  } else if (!verifyPassword(pwd, db.settings.adminPassword)) {
     return res.status(403).json({ error: "密码错误" });
   } else {
     adminUser = db.users.find(u => u.id === "u1" && u.role === "admin") || db.users.find(u => u.role === "admin") || null;
   }
+  if (!adminUser) return res.status(403).json({ error: "未找到可用的管理员账号" });
   cleanTokens(db);
-  const token = uuidv4();
-  db.adminTokens.push({ token, userId: adminUser ? adminUser.id : "", createdAt: new Date().toISOString() });
+  const token = issueAdminToken(db, adminUser.id);
   saveDB(db);
-  res.json({ token, user: adminUser ? { id: adminUser.id, name: adminUser.name } : null });
+  res.json({ token, user: { id: adminUser.id, name: adminUser.name } });
 });
 
-// 组织成员登录（手机号 + 组织统一密码，默认与后台管理密码一致）
+// 组织成员登录（手机号 + 统一密码）；管理员账号必须使用管理员密码，避免共享成员密码提权
 app.post("/api/user/login", (req, res) => {
   const db = loadDB();
   const phone = String((req.body || {}).phone || "").trim();
@@ -738,8 +858,13 @@ app.post("/api/user/login", (req, res) => {
   if (!/^1\d{10}$/.test(phone)) return res.status(400).json({ error: "请输入正确的手机号" });
   const u = db.users.find(x => x.phone === phone);
   if (!u) return res.status(404).json({ error: "该手机号尚未注册，请先用邀请码加入企业" });
-  if (password !== (db.settings.memberPassword || db.settings.adminPassword)) return res.status(403).json({ error: "密码错误" });
+  const stored = u.role === "admin" ? db.settings.adminPassword : (db.settings.memberPassword || db.settings.adminPassword);
+  if (!verifyPassword(password, stored)) return res.status(403).json({ error: "密码错误" });
+  cleanTokens(db);
+  const token = issueSession(db, u.id);
+  saveDB(db);
   res.json({
+    token,
     user: {
       id: u.id, name: u.name, role: u.role, department: u.department,
       avatarColor: u.avatarColor, phone: maskPhone(u.phone), email: u.email
@@ -747,9 +872,16 @@ app.post("/api/user/login", (req, res) => {
   });
 });
 
+app.post("/api/auth/logout", (req, res) => {
+  const db = loadDB();
+  if (cleanupSession(db, req)) saveDB(db);
+  res.json({ ok: true });
+});
+
 app.post("/api/admin/logout", requireAdmin, (req, res) => {
   const db = loadDB();
-  db.adminTokens = db.adminTokens.filter(t => t.token !== req.headers["x-admin-token"]);
+  const h = sha256(req.headers["x-admin-token"]);
+  db.adminTokens = (db.adminTokens || []).filter(t => t.tokenHash !== h);
   saveDB(db);
   res.json({ ok: true });
 });
@@ -758,7 +890,7 @@ app.get("/api/admin/check", requireAdmin, (req, res) => res.json({ ok: true }));
 
 app.get("/api/admin/me", requireAdmin, (req, res) => {
   const db = loadDB();
-  const u = adminActor(req, db);
+  const u = req.adminActor || adminActor(req, db);
   if (!u) return res.status(404).json({ error: "未找到管理员账号" });
   res.json({
     id: u.id, name: u.name, role: u.role, department: u.department || "",
@@ -769,15 +901,25 @@ app.get("/api/admin/me", requireAdmin, (req, res) => {
 app.post("/api/admin/password", requireAdmin, (req, res) => {
   const db = loadDB();
   const { oldPassword, newPassword, target } = req.body || {};
-  if (!newPassword || String(newPassword).length < 6) return res.status(400).json({ error: "新密码至少 6 位" });
+  const pwd = String(newPassword == null ? "" : newPassword);
+  if (pwd.length < 8 || !/[A-Za-z]/.test(pwd) || !/\d/.test(pwd)) {
+    return res.status(400).json({ error: "新密码至少 8 位，且需同时包含字母和数字" });
+  }
   // 员工统一登录密码与管理员登录密码相互独立，避免改管理密码把全体成员锁在门外
   if (target === "member") {
-    db.settings.memberPassword = String(newPassword);
+    db.settings.memberPassword = hashPassword(pwd);
+    removeFileQuietly(INITIAL_MEMBER_FILE);
     saveDB(db);
     return res.json({ ok: true, target: "member" });
   }
-  if (oldPassword !== undefined && oldPassword !== db.settings.adminPassword) return res.status(403).json({ error: "原密码不正确" });
-  db.settings.adminPassword = String(newPassword);
+  if (!oldPassword || !verifyPassword(String(oldPassword), db.settings.adminPassword)) {
+    return res.status(403).json({ error: "原密码不正确" });
+  }
+  db.settings.adminPassword = hashPassword(pwd);
+  // 改密后吊销其他终端的管理员登录，仅保留当前会话
+  const curHash = sha256(req.headers["x-admin-token"]);
+  db.adminTokens = (db.adminTokens || []).filter(t => t.tokenHash === curHash);
+  removeFileQuietly(INITIAL_ADMIN_FILE);
   saveDB(db);
   res.json({ ok: true, target: "admin" });
 });
@@ -785,10 +927,17 @@ app.post("/api/admin/password", requireAdmin, (req, res) => {
 app.get("/api/config", (req, res) => {
   const db = loadDB();
   const s = db.settings;
+  const viaSession = sessionActor(req, db);
+  const viaAdmin = adminActor(req, db);
+  const viewer = viaSession || viaAdmin;
   res.json({
+    authVia: viaSession ? "session" : (viaAdmin ? "admin" : ""),
+    adminAuthed: !!viaAdmin,
     site: { name: s.siteName || "在线会议室预定系统", logo: s.siteLogo || "" },
     org: {
-      name: s.orgName, plan: s.plan, planExpire: s.planExpire, inviteCode: s.inviteCode,
+      name: s.orgName, plan: s.plan, planExpire: s.planExpire,
+      // 邀请码仅对已登录成员/管理员返回，避免匿名访问即可拿到邀请码自助注册
+      inviteCode: viewer ? s.inviteCode : "",
       maxRooms: s.maxRooms, contactEmail: s.contactEmail, emailReminder: s.emailReminder,
       notice: s.notice, requireApproval: s.requireApproval, approvalMode: s.approvalMode,
       approver1: s.approver1, approver2: s.approver2, approvalEmail: s.approvalEmail,
@@ -802,7 +951,7 @@ app.get("/api/config", (req, res) => {
     },
     facilities: FACILITIES,
     departments: db.departments,
-    currentUser: currentUser(req),
+    currentUser: viewer,
     users: db.users.map(u => ({
       id: u.id, name: u.name, role: u.role, department: u.department,
       avatarColor: u.avatarColor, phone: maskPhone(u.phone), email: u.email, emailReminder: u.emailReminder !== false
@@ -1033,8 +1182,10 @@ app.post("/api/users/join", (req, res) => {
     avatarColor: colors[db.users.length % colors.length], createdAt: new Date().toISOString()
   };
   db.users.push(u);
+  cleanTokens(db);
+  const token = issueSession(db, u.id);
   saveDB(db);
-  res.json({ id: u.id, name: u.name, role: u.role, department: u.department, avatarColor: u.avatarColor, phone: maskPhone(u.phone) });
+  res.json({ id: u.id, name: u.name, role: u.role, department: u.department, avatarColor: u.avatarColor, phone: maskPhone(u.phone), token });
 });
 
 app.post("/api/users", requireAdmin, (req, res) => {
@@ -1053,11 +1204,11 @@ app.post("/api/users", requireAdmin, (req, res) => {
   res.json(Object.assign({}, u, { phone: maskPhone(u.phone) }));
 });
 
-// 成员自助修改个人资料（注册后完善信息，无需管理员密码）
+// 成员自助修改个人资料（必须携带服务端签发的有效会话令牌）
 app.put("/api/users/me", (req, res) => {
   const db = loadDB();
-  const id = req.headers["x-user-id"] || req.query.userId;
-  const u = id && db.users.find(x => x.id === id);
+  const actor = sessionActor(req, db) || adminActor(req, db);
+  const u = actor && db.users.find(x => x.id === actor.id);
   if (!u) return res.status(401).json({ error: "请先登录" });
   const { name, phone, department, email } = req.body || {};
   if (name !== undefined) {
@@ -1117,6 +1268,7 @@ app.put("/api/users/:id", requireAdmin, (req, res) => {
       return res.status(400).json({ error: "至少需要保留一名管理员" });
     }
     u.role = role;
+    if (role !== "admin") db.adminTokens = (db.adminTokens || []).filter(t => t.userId !== u.id);
   }
   if (body.department !== undefined) u.department = String(body.department || "").trim() || "未分组";
   if (body.avatarColor !== undefined) u.avatarColor = body.avatarColor;
@@ -1130,6 +1282,8 @@ app.delete("/api/users/:id", requireAdmin, (req, res) => {
   const idx = db.users.findIndex(x => x.id === req.params.id);
   if (idx === -1) return res.status(404).json({ error: "员工不存在" });
   db.users.splice(idx, 1);
+  db.sessions = (db.sessions || []).filter(s => s.userId !== req.params.id);
+  db.adminTokens = (db.adminTokens || []).filter(t => t.userId !== req.params.id);
   saveDB(db);
   res.json({ ok: true });
 });
@@ -1273,12 +1427,6 @@ function filterBookings(db, query, user, isAdmin) {
   return list.map(b => enrichBooking(b, s, isAdmin, user));
 }
 
-function hasAdmin(req) {
-  const token = req.headers["x-admin-token"];
-  if (!token) return false;
-  return loadDB().adminTokens.some(t => t.token === token);
-}
-
 app.get("/api/bookings", (req, res) => {
   const db = loadDB();
   const user = currentUser(req);
@@ -1287,7 +1435,8 @@ app.get("/api/bookings", (req, res) => {
   res.json(filterBookings(db, req.query, user, admin));
 });
 
-app.get("/api/bookings/export", (req, res) => {
+// 预定记录导出（含预定人联系电话）仅限管理员
+app.get("/api/bookings/export", requireAdmin, (req, res) => {
   const db = loadDB();
   const rows = filterBookings(db, req.query, null, true);
   const header = ["会议室", "会议主题", "预定人", "联系电话", "日期", "星期", "开始时间", "结束时间", "时长(小时)", "状态", "备注"];
@@ -1615,7 +1764,7 @@ app.get("/api/borrows", (req, res) => {
   const actor = explicitUser(req, db);
   if (!actor) return res.status(401).json({ error: "请先登录" });
   const scope = req.query.scope === "all" ? "all" : "mine";
-  if (scope === "all" && actor.role !== "admin" && !adminTokenValid(req, db)) {
+  if (scope === "all" && actor.role !== "admin") {
     return res.status(403).json({ error: "无权查看全部借用记录" });
   }
   const list = scope === "all" ? db.borrows : db.borrows.filter(r => r.borrowerId === actor.id);
@@ -1704,10 +1853,16 @@ app.delete("/api/carousel/:id", requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// ---------- Upload (会后反馈照片等) ----------
-app.post("/api/upload", upload.single("file"), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: "请选择 JPG / PNG 图片（最大 10MB）" });
-  res.json({ url: "/uploads/" + req.file.filename, filename: req.file.filename });
+// ---------- Upload (会后反馈照片等，需登录且仅限图片) ----------
+app.post("/api/upload", requireLogin, (req, res) => {
+  upload.single("file")(req, res, err => {
+    if (err) {
+      const msg = err.code === "LIMIT_FILE_SIZE" ? "图片不能超过 10MB" : (err.message || "图片上传失败");
+      return res.status(400).json({ error: msg });
+    }
+    if (!req.file) return res.status(400).json({ error: "请选择 JPG / PNG 图片（最大 10MB）" });
+    res.json({ url: "/uploads/" + req.file.filename, filename: req.file.filename });
+  });
 });
 
 // ---------- Departments ----------
@@ -1793,6 +1948,10 @@ app.put("/api/feedbacks/:id", requireAdmin, (req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  if (err && (err instanceof multer.MulterError || /仅支持/.test(String(err.message || "")))) {
+    const msg = err.code === "LIMIT_FILE_SIZE" ? "图片大小超出限制" : (err.message || "图片上传失败");
+    return res.status(400).json({ error: msg });
+  }
   console.error(err);
   res.status(500).json({ error: err.message || "服务器错误" });
 });
@@ -1801,7 +1960,8 @@ app.listen(PORT, "0.0.0.0", () => {
   const db = loadDB();
   console.log("在线会议室预定系统已启动: http://localhost:" + PORT);
   console.log("企业管理后台: http://localhost:" + PORT + "/admin.html");
-  console.log("管理密码: " + db.settings.adminPassword);
+  if (fs.existsSync(INITIAL_ADMIN_FILE)) console.log("管理员初始密码：请查看 " + INITIAL_ADMIN_FILE + "（首次登录后请尽快修改）");
+  if (fs.existsSync(INITIAL_MEMBER_FILE)) console.log("员工统一初始密码：请查看 " + INITIAL_MEMBER_FILE + "（可在后台修改）");
   console.log("SMTP 邮件推送: " + (smtpPublic(db.settings.smtp).configured ? "已配置（" + db.settings.smtp.host + ":" + db.settings.smtp.port + "）" : "未配置，请在后台「邮件提醒」中设置"));
   runReminderTick();
 });

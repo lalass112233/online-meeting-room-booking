@@ -28,7 +28,7 @@
 - **站点品牌自定义**：管理后台「预约规则与组织信息」可修改网站名称（最多 24 字）并上传 Logo（JPG/PNG/GIF/WEBP，≤2MB），用户端顶栏、登录/注册页、浏览器标题及管理端登录页、侧边栏同步生效；可随时恢复默认「会」字 Logo
 - **访客预约（可开关）**：管理后台「预约规则与组织信息」可开启「开放访客预约」，未登录/未注册访客即可查看全部会议室预定情况并直接预约，预约时必填姓名与 11 位手机号（记录标记 `guest: true`，手机号对访客脱敏），默认关闭
 - **注册 / 加入企业**：凭员工邀请码 + 姓名 + 手机号自助注册，注册成功自动登录并回跳原目标页面
-- **登录**：手机号 + 组织统一密码，支持演示账号一键填充
+- **登录**：手机号 + 组织统一密码（服务端会话令牌鉴权，不信任客户端自报身份）
 - **工作台首页**：轮播、通知条、统计卡（今日预约 / 会议室 / 员工数 / 预约总时长）、今日会议、会议室宫格
 - **会议室列表**：7 天日期条、搜索、封面卡、空闲/使用中状态胶囊、按后台开放时间与时段粒度（15/30/60 分钟）生成的可预约时段条（点时段直接预填，支持非整点开放时间）
 - **会议室详情**：设备清单、时段选择（点选 / 拖动，粒度跟随后台配置）、7 天预订记录、会议室二维码
@@ -40,7 +40,7 @@
 - **其它**：物品领用（借用/归还实时扣减库存并留存借用记录）、意见反馈（意见反馈与会后使用反馈均保存到服务端，后台可填写处理备注）、邮件提醒、邀请员工、会员权益、个人资料修改
 
 ### 管理后台（`/admin.html`）
-- **登录**：左右分屏登录页（手机号 + 密码、记住我、演示账号填充）
+- **登录**：左右分屏登录页（手机号 + 密码、记住我）
 - **工作台**：核心指标、7 日趋势、企业概况、今日日程、待办与审批
 - **会议总览**：单/多会议室周表、日视图时间轴（含当前时间线）、按会议室视图；导出图片 / Excel；每日固定时段锁定
 - **会议室管理**：列表（悬停显示「查看详情」）、排序、新增/编辑、封面 | 会议详情：7 天 × 30 分钟时间轴（**拖动连续选时段**直接建预约）、预订记录列表（筛选 / 分页 / 导出 / 转发文字 / 海报分享（与用户端同款会议海报，可下载 PNG）/ 打印）
@@ -69,12 +69,12 @@ npm start
 
 | 角色 | 姓名 | 手机号 | 密码 |
 |---|---|---|---|
-| 管理员 | 张明 | `13800000001` | `admin888` |
-| 成员 | 李华 | `13800000002` | `admin888` |
-| 成员 | 王敏 | `13800000003` | `admin888` |
+| 管理员 | 张明 | `13800000001` | `Demo@123456` |
+| 成员 | 李华 | `13800000002` | `Demo@123456` |
+| 成员 | 王敏 | `13800000003` | `Demo@123456` |
 
 - 员工邀请码：`demo88`（可在后台「企业设置」中修改）
-- 首次登录后请尽快修改默认密码 `admin888`（成员登录密码为组织统一密码，与后台管理密码相互独立，可在后台分别修改）
+- 演示数据固定使用演示密码 `Demo@123456`。生产部署请删除演示数据，由服务首次启动时生成随机初始密码（写入 `data/initial-admin-password.txt` 与 `data/initial-member-password.txt`），或用环境变量 `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD` 预设；密码以 scrypt 加盐哈希存储，成员密码与管理员密码相互独立，可在后台分别修改。
 
 ## 目录结构
 
@@ -156,7 +156,7 @@ A lightweight, ready-to-run **meeting room booking & management system** built w
 - **Custom branding**: admins can change the site name (up to 24 characters) and upload a logo (JPG/PNG/GIF/WEBP, ≤ 2 MB) under *Booking Rules & Organization*. The brand applies to the top bar, sign-in/sign-up pages, browser title, admin login and sidebar; the default "会" text logo can be restored anytime.
 - **Guest booking (toggleable)**: an *Open Guest Booking* switch lets unauthenticated visitors browse all room bookings and book directly. Name and an 11-digit phone number are required (`guest: true`; phone numbers are masked for guests). Off by default.
 - **Sign up / join organization**: self-register with an employee invite code + name + phone number; signs in automatically and redirects back.
-- **Sign in**: phone number + organization-wide password, with one-click demo account autofill.
+- **Sign in**: phone number + organization-wide password (server-side session tokens; the server never trusts a client-supplied user id).
 - **Home dashboard**: carousel, notice bar, stat cards (today's bookings / rooms / employees / total booked hours), today's meetings and a room grid.
 - **Room list**: 7-day date strip, search, cover cards, free/in-use status pills, and a slot bar generated from the configured opening hours and slot granularity (15/30/60 min; click a slot to prefill, non-whole-hour opening times supported).
 - **Room detail**: equipment list, slot picker (click or drag, aligned to the configured granularity), 7-day booking list and a room QR code.
@@ -168,7 +168,7 @@ A lightweight, ready-to-run **meeting room booking & management system** built w
 - **Others**: item checkout (borrow/return updates stock in real time and keeps borrowing records), feedback (general feedback and post-meeting ratings are stored server-side and can be replied to by admins), email reminders, invite employees, membership benefits and profile editing.
 
 #### Admin console (`/admin.html`)
-- **Login**: split-screen sign-in (phone + password, remember me, demo account autofill).
+- **Login**: split-screen sign-in (phone + password, remember me).
 - **Dashboard**: key metrics, 7-day trend, organization overview, today's schedule, to-dos and approvals.
 - **Schedule overview**: single/multi-room weekly grids, day timeline with a current-time indicator, per-room view; image / Excel export; lock recurring daily time slots.
 - **Rooms**: list (hover for details), reorder, create/edit and cover upload. Room detail offers a 7-day × 30-minute timeline — **drag across contiguous slots to create a booking directly** — plus a booking list (filter / paginate / export / forward text / share poster, the same meeting poster as the user app, downloadable as PNG / print).
@@ -197,12 +197,12 @@ npm start
 
 | Role | Name | Phone | Password |
 |---|---|---|---|
-| Admin | Zhang Ming (张明) | `13800000001` | `admin888` |
-| Member | Li Hua (李华) | `13800000002` | `admin888` |
-| Member | Wang Min (王敏) | `13800000003` | `admin888` |
+| Admin | Zhang Ming (张明) | `13800000001` | `Demo@123456` |
+| Member | Li Hua (李华) | `13800000002` | `Demo@123456` |
+| Member | Wang Min (王敏) | `13800000003` | `Demo@123456` |
 
 - Employee invite code: `demo88` (editable in Admin → Settings).
-- Please change the default password `admin888` after first sign-in. The member password is the organization-wide password and is independent from the admin password; both can be changed separately in the admin console.
+- Demo data uses the fixed demo password `Demo@123456`. For production, remove the demo data and let the server generate random initial passwords (written to `data/initial-admin-password.txt` and `data/initial-member-password.txt`), or preset them with `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD`. Passwords are stored as salted scrypt hashes; the member password is independent of the admin password and both can be changed in the admin console.
 
 ### Project structure
 
@@ -286,7 +286,7 @@ Node.js + Express で構築した、軽量ですぐに使える**会議室予約
 - **サイトブランドのカスタマイズ**：管理画面の「予約ルール・組織情報」でサイト名（最大 24 文字）を変更し、ロゴ（JPG/PNG/GIF/WEBP、2 MB 以下）をアップロードできます。トップバー、ログイン/登録画面、ブラウザのタイトル、管理画面のログイン・サイドバーに反映され、デフォルトの「会」ロゴへいつでも戻せます。
 - **ゲスト予約（切替可能）**：「ゲスト予約を開放」を有効にすると、未ログインの訪問者でも全会議室の予約状況を閲覧し、直接予約できます。予約時は氏名と 11 桁の携帯番号が必須（`guest: true`、ゲストには番号をマスク表示）。デフォルトは無効です。
 - **新規登録 / 組織への参加**：社員招待コード + 氏名 + 携帯番号でセルフ登録。登録後は自動ログインし、元の画面へ戻ります。
-- **ログイン**：携帯番号 + 組織共通パスワード。デモアカウントのワンクリック入力に対応。
+- **ログイン**：携帯番号 + 組織共通パスワード（サーバー側セッショントークンで認証し、クライアント申告のユーザーIDは信頼しません）。
 - **ホームダッシュボード**：カルーセル、お知らせバー、統計カード（本日の予約 / 会議室 / 社員数 / 予約合計時間）、本日の会議、会議室グリッド。
 - **会議室一覧**：7 日分の日付バー、検索、カバーカード、空き/使用中のステータスピル、管理画面の開室時間と時間帯の粒度（15/30/60 分）から生成される時間バー（クリックで時間帯を自動入力、正時以外の開室時間にも対応）。
 - **会議室詳細**：設備リスト、時間帯選択（クリック / ドラッグ、粒度は管理画面の設定に従う）、7 日間の予約一覧、会議室 QR コード。
@@ -298,7 +298,7 @@ Node.js + Express で構築した、軽量ですぐに使える**会議室予約
 - **その他**：備品貸出（貸出/返却で在庫を即時反映し、貸出履歴を保存）、フィードバック（通常の意見と会議後評価をサーバーに保存し、管理画面から対応メモを記入可能）、メールリマインダー、社員招待、会員特典、プロフィール編集。
 
 #### 管理画面（`/admin.html`）
-- **ログイン**：左右分割レイアウトのログイン画面（携帯番号 + パスワード、ログイン状態を保持、デモアカウント入力）。
+- **ログイン**：左右分割レイアウトのログイン画面（携帯番号 + パスワード、ログイン状態を保持）。
 - **ダッシュボード**：主要指標、7 日間の推移、組織概要、本日の予定、タスクと承認。
 - **予約概要**：単一/複数会議室の週表示、現在時刻ライン付きの日別タイムライン、会議室別ビュー。画像 / Excel 書き出し、毎日の固定時間帯ロック。
 - **会議室管理**：一覧（ホバーで「詳細を表示」）、並び替え、新規作成/編集、カバー画像。会議室詳細では 7 日 × 30 分のタイムライン上を**ドラッグして連続選択し、予約を直接作成**できるほか、予約一覧（絞り込み / ページング / 書き出し / 転送テキスト / ポスター共有（ユーザーアプリと同じ会議ポスター、PNG ダウンロード可）/ 印刷）も利用できます。
@@ -327,12 +327,12 @@ npm start
 
 | 役割 | 氏名 | 携帯番号 | パスワード |
 |---|---|---|---|
-| 管理者 | 張明（Zhang Ming） | `13800000001` | `admin888` |
-| メンバー | 李華（Li Hua） | `13800000002` | `admin888` |
-| メンバー | 王敏（Wang Min） | `13800000003` | `admin888` |
+| 管理者 | 張明（Zhang Ming） | `13800000001` | `Demo@123456` |
+| メンバー | 李華（Li Hua） | `13800000002` | `Demo@123456` |
+| メンバー | 王敏（Wang Min） | `13800000003` | `Demo@123456` |
 
 - 社員招待コード：`demo88`（管理画面の「設定」で変更可能）
-- 初回ログイン後はデフォルトパスワード `admin888` を速やかに変更してください。メンバーのパスワードは組織共通ですが管理者パスワードとは独立しており、管理画面で別々に変更できます。
+- デモデータのパスワードは `Demo@123456` です。本番運用ではデモデータを削除し、初回起動時に自動生成されるランダムな初期パスワード（`data/initial-admin-password.txt` と `data/initial-member-password.txt`）を確認するか、環境変数 `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD` で指定してください。パスワードは scrypt のソルト付きハッシュで保存され、メンバー共通パスワードと管理者パスワードは独立して管理画面で変更できます。
 
 ### ディレクトリ構成
 
@@ -416,7 +416,7 @@ npm start
 - **Настройка бренда**: администратор может изменить название сайта (до 24 символов) и загрузить логотип (JPG/PNG/GIF/WEBP, ≤ 2 МБ) в разделе «Правила бронирования и организация». Бренд применяется к верхней панели, страницам входа и регистрации, заголовку браузера, странице входа администратора и боковой панели; логотип «会» по умолчанию можно восстановить в любой момент.
 - **Гостевое бронирование (переключатель)**: при включении *Открыть гостевой доступ* незарегистрированные посетители могут просматривать все бронирования и бронировать переговорные. Обязательно указываются имя и 11-значный номер телефона (`guest: true`; номера скрыты от гостей). По умолчанию отключено.
 - **Регистрация / присоединение к организации**: самостоятельная регистрация по коду приглашения, имени и номеру телефона; автоматический вход и возврат на исходную страницу.
-- **Вход**: номер телефона + общий пароль организации, автозаполнение демо-аккаунта в один клик.
+- **Вход**: номер телефона + общий пароль организации (аутентификация по серверным токенам сессий; сервер не доверяет переданному клиентом ID пользователя).
 - **Главная панель**: карусель, строка уведомлений, карточки статистики (бронирования за сегодня / переговорные / сотрудники / всего часов), встречи на сегодня и сетка переговорных.
 - **Список переговорных**: полоса дат на 7 дней, поиск, карточки с обложками, статусы «свободна / занята», шкала интервалов, формируемая по настроенному времени работы и шагу слотов (15/30/60 мин; клик предзаполняет интервал, поддерживается время открытия не только на целый час).
 - **Карточка переговорной**: список оборудования, выбор интервалов (клик или перетаскивание, шаг берётся из настроек), бронирования на 7 дней, QR-код переговорной.
@@ -428,7 +428,7 @@ npm start
 - **Прочее**: получение инвентаря (выдача/возврат сразу меняют остаток и сохраняют историю), обратная связь (обычные отзывы и оценки после встреч хранятся на сервере, администратор может оставить комментарий), напоминания по почте, приглашение сотрудников, преимущества участника, редактирование профиля.
 
 #### Панель администратора (`/admin.html`)
-- **Вход**: экран входа с разделением на две части (телефон + пароль, «запомнить меня», подстановка демо-аккаунта).
+- **Вход**: экран входа с разделением на две части (телефон + пароль, «запомнить меня»).
 - **Панель управления**: ключевые показатели, динамика за 7 дней, обзор организации, расписание на сегодня, задачи и согласования.
 - **Обзор расписания**: недельные сетки одной/нескольких переговорных, таймлайн по дням с индикатором текущего времени, вид по переговорным; экспорт в изображение / Excel; блокировка постоянных ежедневных интервалов.
 - **Управление переговорными**: список (подробности при наведении), сортировка, создание/редактирование, загрузка обложки. В карточке переговорной — таймлайн 7 дней × 30 минут: **проведите мышью по непрерывным интервалам, чтобы сразу создать бронирование**, а также список бронирований (фильтр / страницы / экспорт / текст для пересылки / постер (такой же постер встречи, как в приложении, PNG) / печать).
@@ -457,12 +457,12 @@ npm start
 
 | Роль | Имя | Телефон | Пароль |
 |---|---|---|---|
-| Администратор | Чжан Мин (张明) | `13800000001` | `admin888` |
-| Сотрудник | Ли Хуа (李华) | `13800000002` | `admin888` |
-| Сотрудник | Ван Минь (王敏) | `13800000003` | `admin888` |
+| Администратор | Чжан Мин (张明) | `13800000001` | `Demo@123456` |
+| Сотрудник | Ли Хуа (李华) | `13800000002` | `Demo@123456` |
+| Сотрудник | Ван Минь (王敏) | `13800000003` | `Demo@123456` |
 
 - Код приглашения сотрудника: `demo88` (можно изменить в «Настройках» панели администратора).
-- После первого входа смените пароль по умолчанию `admin888`; пароль сотрудников является общим паролем организации, но не зависит от пароля администратора — оба можно менять отдельно в панели администратора.
+- В демо-данных используется фиксированный пароль `Demo@123456`. Для рабочей эксплуатации удалите демо-данные и используйте случайные начальные пароли, создаваемые при первом запуске (`data/initial-admin-password.txt` и `data/initial-member-password.txt`), либо задайте их переменными окружения `INITIAL_ADMIN_PASSWORD` / `INITIAL_MEMBER_PASSWORD`. Пароли хранятся как хеши scrypt с солью; общий пароль сотрудников не зависит от пароля администратора, оба можно изменить в панели управления.
 
 ### Структура проекта
 

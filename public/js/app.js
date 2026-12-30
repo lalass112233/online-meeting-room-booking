@@ -10,13 +10,13 @@ const NAV = [
   { id: "mine", label: "我的", icon: "user" }
 ];
 
-const savedUid = localStorage.getItem("current_user_id");
 const state = {
   view: "home", prevView: "home", sub: "",
   config: null, rooms: [], bookings: [], stats: null, user: null,
   items: [], borrows: [],
+  sessionToken: localStorage.getItem("session_token") || "",
   adminToken: localStorage.getItem("admin_token") || "",
-  userId: savedUid !== null ? savedUid : "",
+  userId: "",
   pendingNav: null, loginPhone: "", loginPwd: "",
   selectedDate: todayStr(),
   roomQuery: "", overviewTab: "byRoom", overviewRoom: "", overviewDate: "today", overviewKw: "",
@@ -109,14 +109,42 @@ function authBrandLogo() {
   return `<span class="lg-logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>`;
 }
 
+function authHeaders() {
+  const h = {};
+  if (state.sessionToken) h["x-session-token"] = state.sessionToken;
+  if (state.adminToken) h["x-admin-token"] = state.adminToken;
+  return h;
+}
+function clearAuthLocal() {
+  state.sessionToken = "";
+  state.adminToken = "";
+  state.userId = "";
+  state.user = null;
+  try {
+    localStorage.removeItem("session_token");
+    localStorage.removeItem("admin_token");
+    localStorage.removeItem("current_user_id");
+    localStorage.removeItem("auth_logged_out");
+  } catch (e) {}
+}
 async function api(url, opts = {}) {
   opts.headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-  if (state.userId) opts.headers["x-user-id"] = state.userId;
-  else opts.headers["x-guest"] = "1";
+  if (state.sessionToken) opts.headers["x-session-token"] = state.sessionToken;
+  else if (!state.adminToken) opts.headers["x-guest"] = "1";
   if (state.adminToken) opts.headers["x-admin-token"] = state.adminToken;
   const res = await fetch(url, opts);
   let data;
   try { data = await res.json(); } catch (e) { data = { error: "服务返回异常" }; }
+  if (res.status === 401) {
+    if (state.sessionToken) {
+      state.sessionToken = ""; state.userId = ""; state.user = null;
+      try { localStorage.removeItem("session_token"); } catch (e) {}
+    }
+    if (!state.sessionToken && state.adminToken) {
+      state.adminToken = "";
+      try { localStorage.removeItem("admin_token"); } catch (e) {}
+    }
+  }
   if (!res.ok) throw new Error(data.error || "请求失败");
   return data;
 }
@@ -144,11 +172,21 @@ async function loadAll() {
     state.config = cfg;
     document.title = siteName();
     state.user = cfg.currentUser || null;
+    // 仅保留服务端确认有效的令牌：会话失效清 session_token，管理员令牌失效清 admin_token
+    if (state.sessionToken && cfg.authVia !== "session") {
+      state.sessionToken = "";
+      try { localStorage.removeItem("session_token"); } catch (e) {}
+    }
+    if (state.adminToken && !cfg.adminAuthed) {
+      state.adminToken = "";
+      try { localStorage.removeItem("admin_token"); } catch (e) {}
+    }
+    state.userId = (state.sessionToken && state.user) ? state.user.id : "";
     state.rooms = rooms;
     state.bookings = mergeGuestBookings(bookings);
     state.stats = stats;
     state.items = items;
-    try { state.borrows = state.userId ? await api("/api/borrows?mine=1") : []; } catch (e) { state.borrows = []; }
+    try { state.borrows = (state.sessionToken || state.adminToken) ? await api("/api/borrows?mine=1") : []; } catch (e) { state.borrows = []; }
     if (state.overviewRoom && !rooms.some(r => r.id === state.overviewRoom)) state.overviewRoom = "";
     if (!state.singleRoomId || !rooms.some(r => r.id === state.singleRoomId)) state.singleRoomId = rooms[0] ? rooms[0].id : "";
     if (!state.detailRoomId && rooms.length) state.detailRoomId = rooms[0].id;
@@ -158,7 +196,7 @@ async function loadAll() {
   }
 }
 
-function isLoggedIn() { return !!(state.userId && state.user); }
+function isLoggedIn() { return !!(state.sessionToken && state.user); }
 function guestAllowed() { return !!(state.config && state.config.org && state.config.org.guestBooking); }
 const GUEST_VIEWS = ["book", "detail", "overview", "booking", "bookingDetail"];
 function canOpen(view) { return isLoggedIn() || ["home", "mine", "login", "register"].includes(view) || (guestAllowed() && GUEST_VIEWS.includes(view)); }
@@ -443,9 +481,7 @@ function toggleUserPwd(btn) {
   btn.classList.toggle("on", inp.type === "text");
 }
 function viewLogin() {
-  const cfg = state.config || {};
-  const org = cfg.org || {};
-  const demos = [["张明 · 管理员", "13800000001"], ["李华 · 项目部", "13800000002"], ["王敏 · 行政部", "13800000003"]];
+  const org = (state.config && state.config.org) || {};
   return `
     <div class="lg">
       <div class="lg-top">
@@ -466,10 +502,6 @@ function viewLogin() {
         <div class="lg-alt">还没有账号？<button type="button" class="lg-alt-link" onclick="go('register')">用邀请码注册 / 加入企业 ›</button></div>
         <button class="lg-skip" type="button" onclick="go('home')">暂不登录，先看看</button>
       </form>
-      <div class="lg-demo">
-        <div class="lg-demo-hd">演示账号（点击填充，默认密码 admin888）</div>
-        <div class="lg-demo-list">${demos.map(([n, ph]) => `<button type="button" class="lg-demo-chip" onclick="fillUserLogin('${ph}')"><b>${h(n.split(" · ")[0])}</b><span>${ph}</span></button>`).join("")}</div>
-      </div>
       <div class="lg-foot"><a class="lg-admin-link" href="/admin.html">我是管理员，前往管理后台登录 ›</a><span>${h(org.name || siteName())} · ${h(org.plan || "企业版")}</span></div>
     </div>`;
 }
@@ -504,7 +536,7 @@ function viewRegister() {
           <datalist id="rgDeptList">${depts.map(d => `<option value="${h(d.name)}"></option>`).join("")}</datalist>
         </div>
         <button class="lg-submit rg-submit" type="submit">注册并加入企业</button>
-        <p class="lg-tip">加入后手机号即为登录账号，登录密码为组织统一密码（默认 admin888，可在管理后台修改）</p>
+        <p class="lg-tip">加入后手机号即为登录账号，登录密码为组织统一密码（请向管理员获取，可在管理后台修改）</p>
       </form>
       <div class="lg-foot"><button type="button" class="lg-admin-link lg-plain" onclick="go('login')">已有账号？返回登录 ›</button><span>${h(org.name || siteName())} · ${h(org.plan || "企业版")}</span></div>
     </div>`;
@@ -520,9 +552,12 @@ async function registerUser(ev) {
   if (btn) { btn.disabled = true; btn.textContent = "正在加入…"; }
   try {
     const u = await api("/api/users/join", { method: "POST", body: JSON.stringify({ inviteCode, name, phone, department }) });
+    if (!u.token) throw new Error("注册成功但未返回登录会话，请重新登录");
+    state.sessionToken = u.token;
     state.userId = u.id;
     state.regCode = "";
-    localStorage.setItem("current_user_id", u.id);
+    localStorage.setItem("session_token", u.token);
+    localStorage.removeItem("current_user_id");
     localStorage.removeItem("auth_logged_out");
     toast("注册成功，已自动登录，欢迎 " + u.name, "success");
     const pd = state.pendingNav;
@@ -989,16 +1024,28 @@ function roundRect(ctx, x, y, w, hh, r) {
   ctx.closePath();
 }
 
-function exportSingleWeekExcel() {
+async function downloadExport(query, filename, okMsg) {
+  const res = await fetch("/api/bookings/export?" + query, { headers: authHeaders() });
+  if (!res.ok) {
+    let d = {};
+    try { d = await res.json(); } catch (e) {}
+    throw new Error(d.error || "导出失败");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+  toast(okMsg || "正在导出 Excel", "success");
+}
+async function exportSingleWeekExcel() {
   const r = roomById(state.singleRoomId) || state.rooms[0];
   if (!r) return;
+  if (!await ensureAdmin()) return;
   const start0 = state.singleStart || todayStr();
   const q = new URLSearchParams({ format: "xls", roomId: r.id, from: start0, to: addDays(start0, 6) });
-  const a = document.createElement("a");
-  a.href = "/api/bookings/export?" + q;
-  a.download = r.name + "-周预定表.xls";
-  document.body.appendChild(a); a.click(); a.remove();
-  toast("正在导出 Excel", "success");
+  try { await downloadExport(q.toString(), r.name + "-周预定表.xls"); } catch (e) { toast(e.message, "error"); }
 }
 
 function exportSingleWeekImage() {
@@ -1189,12 +1236,9 @@ async function approveBooking(id, action) {
     closeModal(); loadAll();
   } catch (e) { toast(e.message, "error"); }
 }
-function exportCSV() {
-  const a = document.createElement("a");
-  a.href = "/api/bookings/export";
-  a.download = "预约记录.csv";
-  document.body.appendChild(a); a.click(); a.remove();
-  toast("正在导出预约记录", "success");
+async function exportCSV() {
+  if (!await ensureAdmin()) return;
+  try { await downloadExport("", "预约记录.csv", "正在导出预约记录"); } catch (e) { toast(e.message, "error"); }
 }
 
 /* ---------- Sub pages ---------- */
@@ -1351,9 +1395,7 @@ function subProfile() {
     <div class="field"><label>手机号</label><input class="input" name="phone" value="" placeholder="${u.phone ? "当前：" + h(u.phone) + "（留空表示不修改）" : "请输入 11 位手机号"}"></div>
     <div class="field"><label>部门</label><input class="input" name="department" value="${h(u.department || "")}"></div>
     <button class="btn btn-primary btn-block" type="submit">保存个人信息</button>
-  </form></div>
-  <div class="section-hd"><h2>切换当前身份（演示）</h2></div>
-  <div class="card">${(state.config ? state.config.users : []).map(x => `<div class="meeting-item" onclick="switchUser('${x.id}')"><span class="avatar" style="background:${x.avatarColor}">${h(initial(x.name))}</span><div class="info"><h4>${h(x.name)}</h4><p>${x.role === "admin" ? "管理员" : "员工"} · ${h(x.department || "")}</p></div>${x.id === state.user.id ? '<span class="badge idle">当前</span>' : '<span class="muted">切换 ›</span>'}</div>`).join("")}</div>`;
+  </form></div>`;
 }
 
 function subEmail() {
@@ -1592,7 +1634,7 @@ async function submitFeedback(ev, bookingId) {
     const file = f.get("photo");
     if (file && file.size) {
       const fd = new FormData(); fd.append("file", file);
-      const up = await fetch("/api/upload", { method: "POST", body: fd });
+      const up = await fetch("/api/upload", { method: "POST", headers: authHeaders(), body: fd });
       const upData = await up.json();
       if (!up.ok) throw new Error(upData.error || "照片上传失败");
       body.photo = upData.url;
@@ -1875,7 +1917,7 @@ function ensureAdmin() {
     openModal(`<div class="modal" onclick="event.stopPropagation()">
       <div class="modal-hd"><h3>管理员验证</h3><button class="modal-close" onclick="cancelAdminLogin()">×</button></div>
       <div class="modal-body"><form onsubmit="adminLogin(event)">
-        <div class="field"><label>请输入管理密码</label><input class="input" type="password" name="password" placeholder="默认 admin888" required autofocus></div>
+        <div class="field"><label>请输入管理密码</label><input class="input" type="password" name="password" placeholder="请输入管理密码" required autofocus></div>
         <button class="btn btn-primary btn-block" type="submit">验证并继续</button>
       </form></div></div>`, true);
   });
@@ -2096,7 +2138,6 @@ async function saveProfile(ev) {
     await loadAll();
   } catch (e) { toast(e.message, "error"); }
 }
-function switchUser(id) { state.userId = id; localStorage.setItem("current_user_id", id); localStorage.removeItem("auth_logged_out"); toast("已切换身份", "success"); loadAll(); }
 function logout() {
   openModal(`<div class="modal cf-sheet" onclick="event.stopPropagation()">
     <div class="cf-ico">${icon("logout")}</div>
@@ -2105,14 +2146,16 @@ function logout() {
     <div class="cf-btns"><button class="btn btn-outline" onclick="closeModal()">取消</button><button class="btn btn-danger" onclick="doLogout()">确认退出</button></div>
   </div>`, false, true);
 }
-function doLogout() {
+async function doLogout() {
   closeModal();
-  state.userId = "";
-  localStorage.removeItem("current_user_id");
-  localStorage.setItem("auth_logged_out", "1");
-  state.view = "home"; state.sub = ""; state.user = null; state.hist = [];
+  try { if (state.sessionToken) await api("/api/auth/logout", { method: "POST" }); } catch (e) {}
+  try {
+    if (state.adminToken) await fetch("/api/admin/logout", { method: "POST", headers: { "x-admin-token": state.adminToken } });
+  } catch (e) {}
+  clearAuthLocal();
+  state.view = "home"; state.sub = ""; state.hist = [];
   toast("已退出登录", "success");
-  loadAll();
+  await loadAll();
 }
 async function loginUser(ev) {
   if (ev) ev.preventDefault();
@@ -2122,8 +2165,11 @@ async function loginUser(ev) {
   if (!password) { toast("请输入密码", "error"); return; }
   try {
     const r = await api("/api/user/login", { method: "POST", body: JSON.stringify({ phone, password }) });
+    if (!r.token) throw new Error("登录失败：未返回登录会话");
+    state.sessionToken = r.token;
     state.userId = r.user.id;
-    localStorage.setItem("current_user_id", state.userId);
+    localStorage.setItem("session_token", r.token);
+    localStorage.removeItem("current_user_id");
     localStorage.removeItem("auth_logged_out");
     toast("登录成功", "success");
     const pd = state.pendingNav;
@@ -2133,13 +2179,6 @@ async function loginUser(ev) {
     if (pd && pd.view && !["login", "home"].includes(pd.view)) go(pd.view, pd.opts || {});
     else render();
   } catch (e) { toast(e.message, "error"); }
-}
-function fillUserLogin(phone) {
-  const ph = document.getElementById("lgPhone"), pw = document.getElementById("lgPwd");
-  if (ph) ph.value = phone;
-  if (pw) pw.value = "admin888";
-  const btn = pw && pw.closest("form") ? pw.closest("form").querySelector(".lg-submit") : null;
-  if (btn) btn.focus();
 }
 function fallbackCopy(text, okMsg, failMsg) {
   const ta = document.createElement("textarea");
@@ -2166,6 +2205,7 @@ function copyText(text) {
 // Load items & all carousel as part of init
 async function init() {
   state._navIdx = 0;
+  try { localStorage.removeItem("current_user_id"); localStorage.removeItem("auth_logged_out"); } catch (e) {}
   replaceHistoryState();
   window.addEventListener("popstate", onPopState);
   await loadAll();

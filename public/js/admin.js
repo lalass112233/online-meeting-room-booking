@@ -203,13 +203,8 @@ function togglePwd(btn) {
   inp.type = inp.type === "password" ? "text" : "password";
   btn.classList.toggle("on", inp.type === "text");
 }
-function fillDemo() {
-  const ph = $("#adminPhone"), pw = $("#adminPwd");
-  if (ph) ph.value = "13800000001";
-  if (pw) { pw.value = "admin888"; pw.focus(); }
-}
 function forgotPwd() {
-  toast("请联系企业管理员重置密码（默认 admin888）", "error");
+  toast("请联系企业管理员重置密码", "error");
 }
 async function login() {
   const phone = ($("#adminPhone") ? $("#adminPhone").value : "").trim();
@@ -829,15 +824,28 @@ document.addEventListener("mouseup", matrixUp);
 /* ---------- 会议室详情 · 预订记录（列表，对齐参考站） ---------- */
 function areaSetTab(k) { state.areaFilter.tab = k; state.areaPage = 1; render(); }
 function resetAreaFilter() { state.areaFilter = { tab: "all", from: "", to: "", keyword: "" }; state.areaPage = 1; render(); }
-function exportRoomExcel(roomId) {
+async function downloadAdminExport(query, filename, okMsg) {
+  const res = await fetch("/api/bookings/export?" + query, { headers: { "x-admin-token": state.token } });
+  if (!res.ok) {
+    let d = {};
+    try { d = await res.json(); } catch (e) {}
+    throw new Error(d.error || "导出失败");
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+  toast(okMsg || "正在导出 Excel", "success");
+}
+async function exportRoomExcel(roomId) {
   const f = state.areaFilter, q = new URLSearchParams({ format: "xls", roomId });
   if (f.tab !== "all") q.set("status", f.tab);
   if (f.from) q.set("from", f.from);
   if (f.to) q.set("to", f.to);
   if (String(f.keyword || "").trim()) q.set("keyword", String(f.keyword).trim());
-  const a = document.createElement("a"); a.href = "/api/bookings/export?" + q.toString(); a.download = "会议室预定记录.xls";
-  document.body.appendChild(a); a.click(); a.remove();
-  toast("正在导出 Excel", "success");
+  try { await downloadAdminExport(q.toString(), "会议室预定记录.xls"); } catch (e) { toast(e.message, "error"); }
 }
 function areaPager(total) {
   const size = state.areaPageSize || 10;
@@ -1610,18 +1618,22 @@ function openPasswordEditor() {
   openModal(`<div class="modal-hd"><h3>设置登录密码</h3><button class="modal-close" onclick="closeModal()">×</button></div>
     <div class="modal-bd"><form onsubmit="saveAdminPwd(event)">
       <div class="field"><label>修改对象</label><select class="select" name="target"><option value="admin">管理员登录密码（本后台）</option><option value="member">员工统一登录密码（用户端）</option></select></div>
-      <div class="field"><label>新密码 *</label><input class="input" type="password" name="newPassword" minlength="6" required placeholder="请输入新密码"></div>
-      <div class="field"><label>确认密码 *</label><input class="input" type="password" name="confirmPassword" minlength="6" required placeholder="请再次输入新密码"></div>
-      <p class="muted">两类密码相互独立：修改管理员密码不会影响员工登录；员工在用户端使用「员工统一登录密码」登录。</p>
+      <div class="field"><label>当前管理员密码</label><input class="input" type="password" name="oldPassword" autocomplete="current-password" placeholder="修改管理员密码时必填"></div>
+      <div class="field"><label>新密码 *</label><input class="input" type="password" name="newPassword" minlength="8" required placeholder="至少 8 位，需同时包含字母和数字"></div>
+      <div class="field"><label>确认密码 *</label><input class="input" type="password" name="confirmPassword" minlength="8" required placeholder="请再次输入新密码"></div>
+      <p class="muted">两类密码相互独立：修改管理员密码不会影响员工登录；员工在用户端使用「员工统一登录密码」登录。修改管理员密码后，其他设备的管理后台登录会自动失效。</p>
       <div class="modal-ft" style="padding:12px 0 0"><button type="button" class="btn btn-ghost" onclick="closeModal()">取消</button><button class="btn btn-primary" type="submit">设置密码</button></div>
     </form></div>`);
 }
 async function saveAdminPwd(ev) {
   ev.preventDefault();
   const f = new FormData(ev.target);
-  if (f.get("newPassword") !== f.get("confirmPassword")) { toast("两次输入的密码不一致", "error"); return; }
+  const newPassword = String(f.get("newPassword") || "");
   const target = f.get("target") === "member" ? "member" : "admin";
-  try { await api("/api/admin/password", { method: "POST", body: JSON.stringify({ newPassword: f.get("newPassword"), target }) }); closeModal(); toast(target === "member" ? "员工统一登录密码已设置" : "管理员登录密码已设置", "success"); }
+  if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/\d/.test(newPassword)) { toast("新密码至少 8 位，且需同时包含字母和数字", "error"); return; }
+  if (newPassword !== f.get("confirmPassword")) { toast("两次输入的密码不一致", "error"); return; }
+  if (target === "admin" && !f.get("oldPassword")) { toast("请输入当前管理员密码", "error"); return; }
+  try { await api("/api/admin/password", { method: "POST", body: JSON.stringify({ oldPassword: f.get("oldPassword") || "", newPassword, target }) }); closeModal(); toast(target === "member" ? "员工统一登录密码已设置" : "管理员登录密码已设置", "success"); }
   catch (e) { toast(e.message, "error"); }
 }
 function feedbackCardHtml(f) {
@@ -1936,15 +1948,13 @@ function downloadQR() {
   const a = document.createElement("a"); a.href = state._qr; a.download = "会议室预定二维码.png";
   document.body.appendChild(a); a.click(); a.remove();
 }
-function exportExcel() {
+async function exportExcel() {
   const f = state.recordFilter, q = new URLSearchParams({ format: "xls" });
   if (f.roomId) q.set("roomId", f.roomId);
   if (f.from) q.set("from", f.from);
   if (f.to) q.set("to", f.to);
   if (f.keyword) q.set("keyword", f.keyword);
-  const a = document.createElement("a"); a.href = "/api/bookings/export?" + q; a.download = "预约记录.xls";
-  document.body.appendChild(a); a.click(); a.remove();
-  toast("正在导出 Excel", "success");
+  try { await downloadAdminExport(q.toString(), "预约记录.xls"); } catch (e) { toast(e.message, "error"); }
 }
 function exportWeekImage() {
   const days = weekDates(), s = state.settings;
