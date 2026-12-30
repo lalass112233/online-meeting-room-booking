@@ -21,7 +21,7 @@ const state = {
   roomQuery: "", overviewTab: "byRoom", overviewRoom: "", overviewDate: "today", overviewKw: "",
   dayViewDate: todayStr(), singleRoomId: "", singleStart: todayStr(),
   detailRoomId: "", detailDate: todayStr(), selStart: "", selEnd: "",
-  bookingEditId: "", bookingBatch: false, bdId: "", editDate: "", editStart: "", editEnd: "",
+  bookingEditId: "", bookingBatch: false, bdId: "", editDate: "", editStart: "", editEnd: "", hist: [],
   recordsTab: "all", recordsTitle: "会议室预定记录", recordsSelected: new Set(), recordsMine: false,
   heroIdx: 0
 };
@@ -144,7 +144,9 @@ function go(view, opts = {}) {
     window.scrollTo({ top: 0, behavior: "instant" });
     return;
   }
-  if (!NAV.some(n => n.id === view)) state.prevView = state.view;
+  if (NAV.some(n => n.id === view)) state.hist = [];
+  else if (state.view !== view) state.hist.push(state.view);
+  state.prevView = state.hist.length ? state.hist[state.hist.length - 1] : (NAV.some(n => n.id === view) ? view : "home");
   state.view = view;
   if (opts.sub !== undefined) state.sub = opts.sub;
   if (opts.roomId) state.detailRoomId = opts.roomId;
@@ -156,7 +158,6 @@ function go(view, opts = {}) {
     else { state.bookingEditId = ""; state.bookingBatch = false; state._bfDraft = null; }
   }
   if (opts.bookingId) state.bdId = opts.bookingId;
-  if (opts.backTo) state.prevView = opts.backTo;
   if (opts.recordsTab) state.recordsTab = opts.recordsTab;
   if (opts.recordsTitle) state.recordsTitle = opts.recordsTitle;
   state.recordsSelected = new Set();
@@ -165,10 +166,17 @@ function go(view, opts = {}) {
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-function back() { state.view = state.prevView || "home"; state.sub = ""; render(); window.scrollTo(0, 0); }
+function back() {
+  if (state.view === "booking" && state.bookingEditId) { state.bookingEditId = ""; state.bookingBatch = false; state._bfDraft = null; }
+  const to = state.hist.length ? state.hist.pop() : "home";
+  state.view = to;
+  state.prevView = state.hist.length ? state.hist[state.hist.length - 1] : "home";
+  state.sub = "";
+  render(); window.scrollTo(0, 0);
+}
 
 function render() {
-  if (!canOpen(state.view)) state.view = "login";
+  if (!canOpen(state.view)) { state.view = "login"; state.hist = []; }
   const shell = document.querySelector(".app-shell");
   if (shell) {
     shell.classList.toggle("auth-mode", state.view === "login" || state.view === "register");
@@ -449,7 +457,7 @@ async function registerUser(ev) {
     toast("注册成功，已自动登录，欢迎 " + u.name, "success");
     const pd = state.pendingNav;
     state.pendingNav = null;
-    state.view = "home";
+    state.view = "home"; state.hist = [];
     await loadAll();
     if (pd && pd.view && !["login", "register", "home"].includes(pd.view)) go(pd.view, pd.opts || {});
     else render();
@@ -1415,8 +1423,9 @@ async function submitBooking(ev) {
     if (toMin(end) <= toMin(start)) { toast("结束时间必须晚于开始时间", "error"); return; }
     try {
       await api("/api/bookings/" + editId, { method: "PUT", body: JSON.stringify({ title, note, attendees, date, start, end }) });
-      state.bookingEditId = "";
-      state.bdId = editId; state.prevView = "records"; state.view = "bookingDetail";
+      state.bookingEditId = ""; state.bookingBatch = false; state._bfDraft = null;
+      if (state.hist[state.hist.length - 1] === "bookingDetail") state.hist.pop();
+      state.bdId = editId; state.prevView = state.hist.length ? state.hist[state.hist.length - 1] : "home"; state.view = "bookingDetail";
       toast("预定修改成功", "success");
       await loadAll();
     } catch (e) { toast(e.message, "error"); }
@@ -1445,7 +1454,7 @@ async function submitBooking(ev) {
     if (guest) list.forEach(rememberGuestBooking);
     const first = list[0];
     state.selStart = ""; state.selEnd = ""; state.bookingBatch = false; state._bfDraft = null;
-    state.bdId = first.id; state.prevView = "detail"; state.view = "bookingDetail";
+    state.bdId = first.id; state.prevView = state.hist.length ? state.hist[state.hist.length - 1] : "detail"; state.view = "bookingDetail";
     toast("预定成功" + (list.length > 1 ? "，共创建 " + list.length + " 条周期预约" : "") + (errN ? "，" + errN + " 次因冲突或超出范围未创建" : "") + (guest ? "，请凭姓名和手机号使用会议室" : ""), errN ? "error" : "success");
     await loadAll();
   } catch (e) { toast(e.message, "error"); }
@@ -1492,8 +1501,7 @@ function bookingDept(b) {
 
 /* ---------- 预约详情页（会议室预约详情） ---------- */
 function openBookingDetail(id) {
-  const from = state.view;
-  go("bookingDetail", { bookingId: id, backTo: from });
+  go("bookingDetail", { bookingId: id });
 }
 function copySilent(text, okMsg) {
   const done = () => toast(okMsg || "已复制", "success");
@@ -1993,7 +2001,7 @@ function doLogout() {
   state.userId = "";
   localStorage.removeItem("current_user_id");
   localStorage.setItem("auth_logged_out", "1");
-  state.view = "home"; state.sub = ""; state.user = null;
+  state.view = "home"; state.sub = ""; state.user = null; state.hist = [];
   toast("已退出登录", "success");
   loadAll();
 }
@@ -2011,7 +2019,7 @@ async function loginUser(ev) {
     toast("登录成功", "success");
     const pd = state.pendingNav;
     state.pendingNav = null;
-    state.view = "home";
+    state.view = "home"; state.hist = [];
     await loadAll();
     if (pd && pd.view && !["login", "home"].includes(pd.view)) go(pd.view, pd.opts || {});
     else render();
@@ -2049,6 +2057,6 @@ async function init() {
   const room = params.get("room");
   if (room && state.rooms.some(r => r.id === room)) go("detail", { roomId: room, date: todayStr() });
   const bid = params.get("booking");
-  if (bid && canOpen("bookingDetail")) go("bookingDetail", { bookingId: bid, backTo: "home" });
+  if (bid && canOpen("bookingDetail")) go("bookingDetail", { bookingId: bid });
 }
 init();
